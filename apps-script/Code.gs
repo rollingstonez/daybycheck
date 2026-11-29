@@ -24,7 +24,10 @@ var LOG_TAB = '_기록';   // 입력·정정 장부 (덧붙이기만 함, 숨김
 var CORR_TAB = '_정정'; // 정정 내역만 따로 (앱이 읽어서 «정정됨»으로 표시)
 var LOG_HEADER = ['시각', '구분', '탭', '날짜', '항목', '값', '이전값', '사유', '점검자'];
 var CORR_HEADER = ['시각', '탭', '날짜', '항목', '이전값', '정정값', '사유', '정정자'];
-var PROTECT_DESC = 'DayByCheck 기록 보호'; // 스크립트가 거는 시트 보호의 이름 (이 이름으로 보호를 찾으므로 연결 후에는 바꾸지 마세요)
+var PROTECT_DESC = 'DayByCheck 기록 보호';
+var PROTECT_STRICT = 'DayByCheck 기록 잠금 (주인만 수정)'; // 주인 외에는 고칠 수 없는 잠금 (주인에게는 PROTECT_DESC 경고창)
+var ACTION_LOCKED = ['날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 시각', '점검자', '발견 시각']; // _조치기록 에서 고칠 수 없는 칸
+var PROTECT_VERSION = '2'; // 잠금 방식이 바뀌면 올린다 (한 번 모든 탭에 다시 건다) // 스크립트가 거는 시트 보호의 이름 (이 이름으로 보호를 찾으므로 연결 후에는 바꾸지 마세요)
 var PHOTO_FOLDER = 'DayByCheck 사진'; // 드라이브 사진 폴더 (사진 폴더 / 탭 / 날짜 항목)
 var SPECIAL_INSPECTOR = '점검자';
 var SPECIAL_TIME = '점검시각';
@@ -35,7 +38,7 @@ var BAD_COLOR = '#f4c7c3';     // 기준을 벗어나 조치가 필요한 칸 (�
 var BAD_FONT = '#b3261e';
 var DONE_COLOR = '#d9ead3';    // 조치를 마친 칸 (연한 초록)
 var ACTION_TAB = '_조치기록';   // 기준 벗어남 한 건 = 한 줄 (조치 필요 → 조치 완료)
-var ACTION_HEADER = ['확인', '상태', '날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 내용', '조치 후 값', '조치자', '조치 시각', '점검자', '발견 시각'];
+var ACTION_HEADER = ['상태', '날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 내용', '조치 후 값', '조치자', '조치 시각', '점검자', '발견 시각'];
 var ST_OPEN = '조치 필요';
 var ST_DONE = '조치 완료';
 var ST_CLEARED = '해소(정정)';
@@ -138,6 +141,11 @@ function read_(b) {
   var firstTime = !ss.getSheetByName(APPROVED_TAB); // 처음 연결할 때는 전체를 읽어 확정본을 만든다
   var tabs = readTabs_(ss, firstTime ? null : (b && b.recent) || null);
   try { flagMissing_(ss, tabs); } catch (e) { /* 표시는 보조 — 읽기는 계속 */ }
+  try { ensureEditTrigger_(); } catch (e) { /* 시트에서 «조치 완료»를 고를 때만 필요 */ }
+  try {
+    var props = PropertiesService.getDocumentProperties();
+    if (!firstTime && props.getProperty('guard') !== PROTECT_VERSION) { protectAll_(ss); props.setProperty('guard', PROTECT_VERSION); }
+  } catch (e) { /* 잠금을 걸지 못해도 읽기는 계속 */ }
   return { ok: true, name: ss.getName(), tabs: tabs, approved: approved_(ss, tabs), pinRequired: !!ADMIN_PIN, corrections: readCorrections_(ss), actions: readActions_(ss) };
 }
 
@@ -480,37 +488,28 @@ function groupBlock_(sh, c1, n) {
 function actionSheet_() {
   var ss = SpreadsheetApp.getActive();
   var sh = ss.getSheetByName(ACTION_TAB);
+  var changed = false;
   if (!sh) {
     sh = ss.insertSheet(ACTION_TAB, ss.getNumSheets());
     sh.getRange(1, 1, 1, ACTION_HEADER.length).setValues([ACTION_HEADER]).setFontWeight('bold').setBackground('#f1f3f4');
     sh.setFrozenRows(1);
     sh.setTabColor('#d93025');
-    sh.setColumnWidth(1, 48);
-    return sh;
+    changed = true;
+  } else {
+    var head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(dc_str);
+    var ci = head.indexOf('확인');
+    if (ci >= 0) { sh.deleteColumn(ci + 1); head.splice(ci, 1); changed = true; } // 체크박스 대신 «상태» 선택 목록을 쓴다
+    ACTION_HEADER.forEach(function (name) {
+      if (head.indexOf(name) >= 0) return;
+      sh.getRange(1, head.length + 1).setValue(name).setFontWeight('bold').setBackground('#f1f3f4');
+      head.push(name);
+      changed = true;
+    });
   }
-  var head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(dc_str);
-  if (head.indexOf('확인') < 0) {
-    sh.insertColumnBefore(1);
-    sh.getRange(1, 1).setValue('확인').setFontWeight('bold').setBackground('#f1f3f4');
-    sh.setColumnWidth(1, 48);
-    sh.getRange(2, 1, sh.getMaxRows() - 1, 1).clearFormat(); // 옆 «상태» 칸의 글자 서식·빨강이 따라오지 않게
-    head = ['확인'].concat(head);
+  var props = PropertiesService.getDocumentProperties();
+  if (changed || props.getProperty('actionGuard') !== PROTECT_VERSION) {
+    try { statusDropdown_(sh); guardActionSheet_(sh); props.setProperty('actionGuard', PROTECT_VERSION); } catch (e) { /* 잠금·선택 목록은 보조 */ }
   }
-  // «확인» 칸이 체크박스가 아니면(예전 모양에서 옮겨 왔거나 글자로 바뀐 경우) 상태에 맞춰 다시 만든다
-  var ci = head.indexOf('확인') + 1, si = head.indexOf('상태') + 1, last = sh.getLastRow();
-  if (ci > 0 && si > 0 && last > 1 && typeof sh.getRange(2, ci).getValue() !== 'boolean') {
-    var st = sh.getRange(2, si, last - 1, 1).getValues();
-    var box = sh.getRange(2, ci, last - 1, 1);
-    box.clearFormat();
-    box.insertCheckboxes();
-    box.setValues(st.map(function (r) { return [dc_str(r[0]) === ST_DONE]; }));
-  }
-  ACTION_HEADER.forEach(function (name) {
-    if (head.indexOf(name) >= 0) return;
-    var c = head.length + 1;
-    sh.getRange(1, c).setValue(name).setFontWeight('bold').setBackground('#f1f3f4');
-    head.push(name);
-  });
   return sh;
 }
 
@@ -543,13 +542,12 @@ function findAction_(sh, tab, date, label) {
   return { row: -1, status: '' };
 }
 
-/** 상태 칸 색과 «확인» 체크: 조치 필요 = 빨강·체크 없음, 조치 완료 = 초록·체크 */
+/** 상태 칸 색: 조치 필요 = 빨강, 조치 완료 = 초록 */
 function paintStatus_(sh, row, status) {
   var c = actionCols_(sh);
   sh.getRange(row, c['상태']).setValue(status).setFontWeight('bold')
     .setBackground(status === ST_OPEN ? BAD_COLOR : status === ST_DONE ? DONE_COLOR : null)
     .setFontColor(status === ST_OPEN ? BAD_FONT : null);
-  if (c['확인']) sh.getRange(row, c['확인']).setValue(status === ST_DONE);
 }
 
 /** 입력값 칸 색: bad = 조치 필요(빨강), done = 조치 완료(초록), 그 밖에는 사진이 있으면 주황 */
@@ -572,7 +570,6 @@ function recordBad_(info) {
   if (f.row < 0) {
     var st = action ? ST_DONE : ST_OPEN;
     var row = Math.max(2, sh.getLastRow() + 1);
-    sh.getRange(row, c['확인']).clearFormat().insertCheckboxes();
     setText(row, '날짜', info.date);
     setText(row, '점검표', info.tab);
     setText(row, '번호', info.no || '');
@@ -621,8 +618,8 @@ function paintMain_(tab, date, label, state, actionLine) {
 }
 
 /**
- * «_조치기록»의 «확인» 체크박스: 시트에서 조치 내용을 적고 체크하면 «조치 완료», 점검표 칸이 초록으로.
- * 체크를 풀면 다시 «조치 필요»(빨강). 조치 내용이 비어 있으면 체크를 되돌린다.
+ * «_조치기록»의 «상태» 선택: 조치 내용을 적고 «조치 완료»를 고르면 점검표 칸이 초록으로.
+ * «조치 필요»로 되돌리면 다시 빨강. 조치 내용이 비어 있으면 «조치 필요»로 되돌린다.
  */
 function confirmAction_(sh, row, on) {
   var c = actionCols_(sh);
@@ -633,8 +630,8 @@ function confirmAction_(sh, row, on) {
   if (on) {
     var text = get('조치 내용');
     if (!text) {
-      sh.getRange(row, c['확인']).setValue(false);
-      ss.toast('«조치 내용»을 먼저 적고 체크하세요.', 'DayByCheck', 5);
+      paintStatus_(sh, row, ST_OPEN);
+      ss.toast('«조치 내용»을 먼저 적고 «조치 완료»를 고르세요.', 'DayByCheck', 5);
       return;
     }
     var stamp = stamp_();
@@ -651,18 +648,20 @@ function confirmAction_(sh, row, on) {
   }
 }
 
-/** 시트에서 직접 고칠 때 (단순 트리거): «_조치기록»의 «확인» 체크박스만 처리한다 */
-function onEdit(e) {
+/** 시트에서 «_조치기록»의 «상태»를 고칠 때 (설치형 트리거 — 주인 권한으로 실행되어 잠긴 칸도 칠할 수 있다) */
+function onActionEdit(e) {
   try {
     if (!e || !e.range) return;
     var sh = e.range.getSheet();
     if (sh.getName() !== ACTION_TAB || e.range.getRow() < 2 || e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
     var c = actionCols_(sh);
-    if (e.range.getColumn() !== c['확인']) return;
+    if (e.range.getColumn() !== c['상태']) return;
+    var v = dc_str(e.range.getValue());
+    if (v !== ST_DONE && v !== ST_OPEN) return;
     var lock = LockService.getDocumentLock();
     lock.waitLock(20000);
     try {
-      confirmAction_(sh, e.range.getRow(), e.range.getValue() === true);
+      confirmAction_(sh, e.range.getRow(), v === ST_DONE);
     } finally {
       lock.releaseLock();
     }
@@ -785,16 +784,68 @@ function ensureProtection_(sh) {
   var rows = sh.getMaxRows() - startRow + 1;
   var cols = sh.getMaxColumns() - startCol + 1;
   if (rows < 1 || cols < 1) return;
-  var prots = sh.getProtections(SpreadsheetApp.ProtectionType.RANGE);
-  for (var i = 0; i < prots.length; i++) {
-    if (prots[i].getDescription() !== PROTECT_DESC) continue;
-    var r = prots[i].getRange();
-    if (r.getRow() === startRow && r.getColumn() === startCol && r.getNumRows() >= rows && r.getNumColumns() >= cols) return; // 이미 충분히 보호됨
-    prots[i].remove();
+  guardRange_(sh, startRow, startCol, rows, cols, '');
+}
+
+/** 주인만 수정 가능하게 (다른 편집자·도메인 수정 권한을 뺀다) */
+function ownerOnly_(p) {
+  var me = Session.getEffectiveUser();
+  var email = me && me.getEmail();
+  if (!email) return; // 주인을 알 수 없으면 편집자를 건드리지 않는다
+  p.addEditor(me);
+  var others = p.getEditors().filter(function (e) { return e.getEmail() !== email; });
+  if (others.length) p.removeEditors(others);
+  if (p.canDomainEdit()) p.setDomainEdit(false);
+}
+
+/**
+ * 범위 잠금 두 겹: ① 경고창(주인도 «수정하시겠습니까?»를 본다) ② 주인만 수정(다른 사람은 고칠 수 없다).
+ * tag 로 같은 탭 안의 여러 범위를 구분한다. 이미 충분히 덮고 있으면 그대로 둔다.
+ */
+function guardRange_(sh, row, col, nr, nc, tag) {
+  [[PROTECT_DESC + tag, true], [PROTECT_STRICT + tag, false]].forEach(function (d) {
+    var prots = sh.getProtections(SpreadsheetApp.ProtectionType.RANGE);
+    for (var i = 0; i < prots.length; i++) {
+      if (prots[i].getDescription() !== d[0]) continue;
+      var r = prots[i].getRange();
+      if (r.getRow() === row && r.getColumn() === col && r.getNumRows() >= nr && r.getNumColumns() >= nc) return;
+      prots[i].remove();
+    }
+    var p = sh.getRange(row, col, nr, nc).protect();
+    p.setDescription(d[0]);
+    if (d[1]) p.setWarningOnly(true);
+    else ownerOnly_(p);
+  });
+}
+
+/** _조치기록: 제목 줄과 고정 칸(날짜·값·기준·점검자 …)을 잠그고, 상태·조치 내용·조치 후 값·조치자만 적을 수 있게 */
+function guardActionSheet_(sh) {
+  var head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(dc_str);
+  var rows = sh.getMaxRows() - 1;
+  guardRange_(sh, 1, 1, 1, head.length, ' · 조치기록 제목');
+  if (rows < 1) return;
+  var runs = [], start = -1;
+  for (var c = 0; c <= head.length; c++) {
+    var locked = c < head.length && ACTION_LOCKED.indexOf(head[c]) >= 0;
+    if (locked && start < 0) start = c;
+    if (!locked && start >= 0) { runs.push([start, c - start]); start = -1; }
   }
-  var prot = sh.getRange(startRow, startCol, rows, cols).protect();
-  prot.setDescription(PROTECT_DESC);
-  prot.setWarningOnly(true);
+  runs.forEach(function (r) { guardRange_(sh, 2, r[0] + 1, rows, r[1], ' · 조치기록 ' + head[r[0]]); });
+}
+
+/** «상태» 칸: 선택 목록 (조치 필요 / 조치 완료). 고르면 점검표 칸 색이 바뀐다 */
+function statusDropdown_(sh) {
+  var c = actionCols_(sh);
+  if (!c['상태'] || sh.getMaxRows() < 2) return;
+  var rule = SpreadsheetApp.newDataValidation().requireValueInList([ST_OPEN, ST_DONE, ST_CLEARED], true).setAllowInvalid(false)
+    .setHelpText('«조치 완료»를 고르면 점검표 칸이 초록으로 바뀝니다. 먼저 «조치 내용»을 적으세요.').build();
+  sh.getRange(2, c['상태'], sh.getMaxRows() - 1, 1).setDataValidation(rule);
+}
+
+/** «상태» 칸을 고치면 주인 권한으로 처리하는 트리거 (잠긴 점검표 칸도 칠할 수 있게). 없으면 만든다 */
+function ensureEditTrigger_() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'onActionEdit'; });
+  if (!has) ScriptApp.newTrigger('onActionEdit').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
 }
 
 /** 숨김 장부 탭은 시트 주인만 고칠 수 있게 잠근다 */
@@ -812,7 +863,8 @@ function lockSheet_(sh) {
 function protectAll_(ss) {
   ss.getSheets().forEach(function (sh) {
     var name = sh.getName();
-    if (name.charAt(0) === '_') lockSheet_(sh);
+    if (name === ACTION_TAB) { statusDropdown_(sh); guardActionSheet_(sh); } // 상태·조치 내용은 적을 수 있어야 한다
+    else if (name.charAt(0) === '_') lockSheet_(sh);
     else if (!sh.isSheetHidden()) ensureProtection_(sh);
   });
 }

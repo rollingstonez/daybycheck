@@ -90,6 +90,7 @@ class Sheet {
   insertColumnsAfter(c, n) { this.shiftCols(c + 1, n); return this; }
   insertColumnAfter(c) { return this.insertColumnsAfter(c, 1); }
   insertColumnBefore(c) { this.shiftCols(c, 1); return this; }
+  deleteColumn(c) { return this.deleteColumns(c, 1); }
   deleteColumns(c, n) {
     for (const arr of [this.v, this.n, this.l, this.bg, this.f, this.fc]) arr.forEach((row) => row && row.splice(c - 1, n));
     this.depth.splice(c, n);
@@ -256,6 +257,7 @@ function formatDate(d, _tz, pattern) {
 /** Code.gs 를 돌릴 전역 객체들 */
 export function makeGas({ photoDir, base, name = '가짜 시트 (개발용)' }) {
   const ss = new Spreadsheet(name);
+  const props = {};
   const globals = {
     SpreadsheetApp: {
       getActive: () => ss,
@@ -268,6 +270,7 @@ export function makeGas({ photoDir, base, name = '가짜 시트 (개발용)' }) 
         return b;
       },
       newCellImage: () => chain({ build: () => ({ __image: true }) }),
+      newDataValidation: () => chain({ build: () => ({}) }),
       getUi: () => chain({ alert: () => undefined }),
     },
     LockService: { getDocumentLock: () => ({ waitLock() {}, releaseLock() {} }) },
@@ -284,6 +287,7 @@ export function makeGas({ photoDir, base, name = '가짜 시트 (개발용)' }) 
     },
     ScriptApp: { getProjectTriggers: () => [], newTrigger: () => chain(), deleteTrigger() {} },
     Charts: { ChartType: { LINE: 'LINE' } },
+    PropertiesService: { getDocumentProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v); } }) },
   };
   return { ss, globals };
 }
