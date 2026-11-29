@@ -61,6 +61,8 @@ export function isAbnormal(item: CheckItem, v: ItemValue | undefined, ctx?: Judg
     }
     case 'multi':
       return String(v).trim() !== '' && !NA_OPTIONS.includes(String(v).trim().toLowerCase());
+    case 'qr':
+      return !!item.qrCode && String(v).trim() !== item.qrCode;
     case 'date': {
       if (item.dueDays === undefined || !ctx?.date) return false;
       const exp = Date.parse(String(v).slice(0, 10) + 'T00:00:00');
@@ -109,6 +111,8 @@ export function criteriaText(item: CheckItem): string {
   }
   if (item.type === 'date') return item.dueDays !== undefined ? (item.dueDays ? `기한 · ${item.dueDays}일 전부터 경고` : '기한 · 지나면 경고') : '날짜';
   if (item.type === 'multi') return '해당하는 것을 모두 고르세요';
+  if (item.type === 'sign') return '서명';
+  if (item.type === 'qr') return item.qrCode ? `QR «${item.qrCode}» 스캔` : 'QR 스캔';
   if (item.type === 'choice' && item.badOptions?.length) {
     const ok = (item.options ?? []).filter((o) => !item.badOptions!.includes(o) && !NA_OPTIONS.includes(o.toLowerCase()));
     return ok.length ? `정상: ${ok.join('/')}` : '';
@@ -122,6 +126,7 @@ export function formatValue(item: CheckItem, v: ItemValue | undefined): string {
   if (item.type === 'number') return `${v}${item.unit ?? ''}`;
   if (item.type === 'scale') return `${v}점`;
   if (item.type === 'date') return String(v).slice(0, 10);
+  if (item.type === 'sign') return '서명함';
   if (item.type === 'photo') return Array.isArray(v) ? `사진 ${v.length}장` : '';
   return String(v);
 }

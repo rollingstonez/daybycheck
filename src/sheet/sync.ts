@@ -70,6 +70,58 @@ interface ReadResult {
   pinRequired?: boolean;
   corrections?: SheetCorrection[];
   actions?: SheetAction[];
+  phrases?: Phrase[];
+}
+
+/* ───── 상용구 (시트 «_상용구» 탭) ───── */
+
+export interface Phrase {
+  /** 특이사항 | 조치 | 공통 */
+  kind: string;
+  text: string;
+}
+const PHRASE_KEY = 'dc:phrases';
+const phraseListeners = new Set<() => void>();
+let phrases: Phrase[] = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(PHRASE_KEY) || '[]');
+  } catch {
+    return [];
+  }
+})();
+function setPhrases(p: Phrase[]) {
+  phrases = p;
+  localStorage.setItem(PHRASE_KEY, JSON.stringify(p));
+  phraseListeners.forEach((l) => l());
+}
+/** 특이사항(kind='특이사항') 또는 조치(kind='조치')에 쓸 문구들 (공통 포함) */
+export function usePhrases(kind: '특이사항' | '조치') {
+  const all = useSyncExternalStore(
+    (l) => {
+      phraseListeners.add(l);
+      return () => phraseListeners.delete(l);
+    },
+    () => phrases,
+  );
+  return all.filter((p) => p.kind === kind || p.kind === '공통' || !p.kind).map((p) => p.text);
+}
+
+/* ───── 위치 기록 (설정에서 켜고 끔, 이 기기에만 저장) ───── */
+
+const GEO_KEY = 'dc:geo';
+export const geoEnabled = () => localStorage.getItem(GEO_KEY) === '1';
+export const setGeoEnabled = (on: boolean) => localStorage.setItem(GEO_KEY, on ? '1' : '0');
+
+/** 지금 위치 «위도,경도,정확도» (5초 안에 못 얻으면 비움) */
+export function currentLocation(): Promise<string | undefined> {
+  if (!geoEnabled() || !navigator.geolocation) return Promise.resolve(undefined);
+  return new Promise((res) => {
+    navigator.geolocation.getCurrentPosition(
+      (p) => res(`${p.coords.latitude},${p.coords.longitude},${Math.round(p.coords.accuracy)}`),
+      () => res(undefined),
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 },
+    );
+  });
 }
 let state: SyncState = { busy: false, lastSync: Number(localStorage.getItem(LAST_KEY)) || undefined, changes: [], pinRequired: false };
 const listeners = new Set<() => void>();
@@ -168,6 +220,7 @@ async function handleRead(r: ReadResult) {
   const tabs = r.tabs.map(normalizeTab);
   lastCorrections = r.corrections ?? [];
   lastActions = r.actions ?? [];
+  if (r.phrases) setPhrases(r.phrases);
   if (!r.approved) {
     // 승인 기능이 없는 예전 스크립트: 시트 그대로 반영
     await applyRead(tabs, tabs, r.corrections);
@@ -439,7 +492,10 @@ async function pushRecord(cfg: SheetConfig, rec: InspectionRecord, target: { tab
     const photos = [];
     for (const pid of ids) {
       const p = await db.photos.get(pid);
-      if (p && !p.uploadedUrl) photos.push({ id: p.id, data: await blobToBase64(p.blob), thumb: await thumbBase64(p.blob) });
+      if (p && !p.uploadedUrl) {
+        const mime = p.blob.type || 'image/jpeg';
+        photos.push({ id: p.id, mime, data: await blobToBase64(p.blob), thumb: mime.startsWith('image/') ? await thumbBase64(p.blob) : undefined });
+      }
     }
     // 항목별 특이사항 → 시트의 그날 «특이사항» 칸 (예전 한 줄 양식이면 사진 메모의 설명)
     const note = rec.photoNotes?.[it.id] ?? '';
@@ -453,6 +509,7 @@ async function pushRecord(cfg: SheetConfig, rec: InspectionRecord, target: { tab
     inspector: rec.inspector,
     time: rec.time,
     inputAt: inputAt(rec),
+    location: rec.location,
     entries,
   });
   for (const p of r.photos) await db.photos.update(p.id, { uploadedUrl: p.url });

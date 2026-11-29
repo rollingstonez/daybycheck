@@ -101,6 +101,9 @@ export function toCheckItem(tab: string, si: SheetItem): CheckItem {
   const integer = !!unit && /^(개|ea|건|대|명|회|병|통)$/i.test(unit.trim());
 
   // 0) 시트 «기준» 칸의 입력 방식 표시 (Code.gs 의 dc_kind 와 같은 규칙)
+  if (/^서명$/.test(c)) return { ...base, type: 'sign' };
+  const qm = c.match(/^qr\s*(?:[:：]\s*(.+))?$/i);
+  if (qm) return { ...base, type: 'qr', qrCode: qm[1]?.trim() || undefined };
   let m = c.match(/^(복수|여러\s*개|다중)\s*[:：]\s*(.+)$/);
   if (m) return { ...base, type: 'multi', options: m[2].split(/[/,]/).map((s) => s.trim()).filter(Boolean) };
   m = c.match(/(\d+)\s*[~∼〜]\s*(\d+)\s*점/);

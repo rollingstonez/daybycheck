@@ -345,3 +345,24 @@ h3.sec .link { font: inherit; color: inherit; padding: 0; }
 .ri-usage { font-size: 13px; color: var(--muted); font-weight: 600; }
 .ri-seg.ri-scale { display: flex; flex-wrap: nowrap; }
 .ri-seg.ri-scale button { flex: 1 1 0; min-width: 0; }
+.phrases { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
+.phrases::-webkit-scrollbar { display: none; }
+.phrases button { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 999px; padding: 5px 11px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.phrases button:active { color: var(--primary); border-color: var(--primary); }
+.note-row { display: flex; gap: 6px; align-items: stretch; }
+.note-row .ri-note { flex: 1; margin-top: 0; }
+.voice-btn { flex: none; border: 1px solid var(--line); background: var(--card); color: inherit; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.voice-btn.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+.thumb.audio { width: auto; min-width: 200px; display: flex; align-items: center; }
+.thumb.audio audio { height: 36px; max-width: 240px; }
+.thumb .mark { position: absolute; left: 2px; bottom: 2px; border: 0; border-radius: 6px; background: rgba(0, 0, 0, 0.55); font-size: 13px; padding: 2px 4px; cursor: pointer; }
+.draw-canvas { width: 100%; touch-action: none; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+.draw-canvas.photo { max-height: 60vh; object-fit: contain; }
+.draw-canvas.sign { aspect-ratio: 900 / 360; }
+.qr-video { width: 100%; max-height: 50vh; border-radius: 10px; background: #000; }
+.qr-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ok-text { color: var(--ok); font-weight: 700; }
+.sign-btn.done { border-color: var(--ok); color: var(--ok); }
+.toggle-row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.toggle-row input { width: 24px; height: 24px; }
+.thumb.audio { height: auto; padding: 6px; background: var(--card); border: 1px solid var(--line); }

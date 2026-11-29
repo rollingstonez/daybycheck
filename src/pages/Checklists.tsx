@@ -4,7 +4,7 @@ import { db } from '../db';
 import { go } from '../App';
 import { TEMPLATES } from '../templates';
 import { uid } from '../util';
-import { connect, disconnect, getConfig, syncNow, useSyncState } from '../sheet/sync';
+import { connect, disconnect, geoEnabled, getConfig, setGeoEnabled, syncNow, useSyncState } from '../sheet/sync';
 import { byOrder } from './Home';
 import { countChanges } from '../sheet/changes';
 import { useIntegrity } from '../sheet/integrity';
@@ -74,6 +74,8 @@ export default function Checklists() {
           <span className="badge todo">확인 ›</span>
         </button>
       )}
+
+      {cfg && <GeoToggle />}
 
       {cfg && (
         <>
@@ -190,5 +192,28 @@ function SheetConnect() {
       </div>
       {cfg && <button className="link" style={{ color: 'var(--bad)' }} onClick={doDisconnect}>연결 끊기</button>}
     </div>
+  );
+}
+
+/** 위치 기록: 켜면 저장할 때 위치를 시트 «점검위치» 줄에 남긴다 (이 기기에서만 켜고 끔) */
+function GeoToggle() {
+  const [on, setOn] = useState(geoEnabled());
+  async function toggle(v: boolean) {
+    if (v && navigator.geolocation) {
+      // 처음 켤 때 위치 권한을 묻는다
+      const ok = await new Promise<boolean>((res) => navigator.geolocation.getCurrentPosition(() => res(true), () => res(false), { timeout: 8000 }));
+      if (!ok) return alert('위치 권한이 없어 켤 수 없습니다. 브라우저(또는 휴대폰) 설정에서 위치를 허용해 주세요.');
+    }
+    setGeoEnabled(v);
+    setOn(v);
+  }
+  return (
+    <label className="card toggle-row">
+      <div className="grow">
+        <div className="title">📍 점검 위치 기록</div>
+        <div className="muted small">저장할 때 위치를 시트 «점검위치» 줄에 남깁니다 (누르면 지도). 이 기기에서만 켜고 끕니다.</div>
+      </div>
+      <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} />
+    </label>
   );
 }

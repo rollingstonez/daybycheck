@@ -5,7 +5,8 @@ import { go } from '../App';
 import { ACTION_DONE, ACTION_OPEN, NA_OPTIONS, type ActionInfo, type CheckItem, type Correction, type InspectionRecord, type ItemValue } from '../types';
 import { compressImage, criteriaText, formatValue, hhmm, isAbnormal, itemNo, numbered, stampNow, today, uid, usageOf, type JudgeCtx } from '../util';
 import PhotoThumb from '../components/PhotoThumb';
-import { getConfig, sheetRecordId, syncNow, useSyncState } from '../sheet/sync';
+import { PhraseChips, QrScanDialog, SignatureDialog, VoiceButton } from '../components/FieldTools';
+import { currentLocation, getConfig, sheetRecordId, syncNow, useSyncState } from '../sheet/sync';
 import { correctRecord } from '../correct';
 import { itemsForDate } from '../sheet/series';
 import { REMARK_LABEL, sheetItemId } from '../sheet/parse';
@@ -179,6 +180,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
         checklistName: checklist!.name,
         date: existing?.date ?? date,
         time: existing?.time ?? hhmm(),
+        location: existing?.location ?? (checklist!.sheetTab ? await currentLocation() : undefined),
         inspector: inspector.trim(),
         values,
         photos: cleanPhotos,
@@ -445,7 +447,7 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
   const showNote = item.type !== 'memo' && (noteOpen || !!note || photos.length > 0 || bad);
   // 📷 는 어느 항목에나 항상 있다. 사진이 필요한 항목·기준 벗어난 항목에서만 진하게
   const camStrong = item.photo || item.type === 'photo' || bad || photos.length > 0;
-  const wide = item.type === 'memo' || item.type === 'multi' || item.type === 'scale' || item.type === 'date' || (item.type === 'choice' && ((item.options?.length ?? 0) > 2 || (item.options ?? []).some((o) => o.length > 4)));
+  const wide = item.type === 'memo' || item.type === 'multi' || item.type === 'scale' || item.type === 'date' || item.type === 'sign' || item.type === 'qr' || (item.type === 'choice' && ((item.options?.length ?? 0) > 2 || (item.options ?? []).some((o) => o.length > 4)));
   const lockedView = (
     <>
       <div className="ri-locked">
@@ -472,28 +474,39 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
         {!wide && item.type !== 'photo' && (locked ? lockedView : <ItemInput item={item} value={value} onChange={onChange} />)}
         <PhotoButton ids={photos} onChange={onPhotos} recordId={recordId} stamp={stamp} highlight={!!item.photo && photos.length === 0} dim={!camStrong} />
       </div>
-      {wide && (locked ? <div className="ri-locked-row">{lockedView}</div> : <ItemInput item={item} value={value} onChange={onChange} />)}
+      {wide && (locked ? <div className="ri-locked-row">{lockedView}</div> : item.type === 'sign' ? (
+        <SignField label={item.label} value={value} onChange={onChange} recordId={recordId} photos={photos} onPhotos={onPhotos} />
+      ) : <ItemInput item={item} value={value} onChange={onChange} />)}
       {item.cumulative && (
         <div className={'ri-usage ' + (bad ? 'bad-text' : '')}>
           {ctx.prev === undefined ? '지난 기록이 없어 사용량은 다음 점검부터 계산됩니다' : `지난 값 ${ctx.prev.toLocaleString()}${item.unit ?? ''}${usage !== undefined ? ` → 사용량 ${usage.toLocaleString()}${item.unit ?? ''}` : ''}`}
         </div>
       )}
       {showNote && (
-        <input
-          className="ri-in ri-memo ri-note"
-          value={note}
-          autoFocus={noteOpen && !note}
-          onChange={(e) => onNote(e.target.value)}
-          placeholder={bad || photos.length > 0 ? '특이사항: 무엇이 이상한가요? (선택)' : '특이사항 (선택)'}
-        />
+        <>
+          <div className="note-row">
+            <input
+              className="ri-in ri-memo ri-note"
+              value={note}
+              autoFocus={noteOpen && !note}
+              onChange={(e) => onNote(e.target.value)}
+              placeholder={bad || photos.length > 0 ? '특이사항: 무엇이 이상한가요? (선택)' : '특이사항 (선택)'}
+            />
+            <VoiceButton recordId={recordId} onAdd={(id) => onPhotos([...photos, id])} />
+          </div>
+          <PhraseChips kind="특이사항" value={note} onPick={onNote} />
+        </>
       )}
       {bad && !actionInfo && (
-        <input
-          className="ri-in ri-memo ri-note ri-act"
-          value={act}
-          onChange={(e) => onAct(e.target.value)}
-          placeholder="조치 내용 (바로 조치했다면 · 비우면 «조치 필요»)"
-        />
+        <>
+          <input
+            className="ri-in ri-memo ri-note ri-act"
+            value={act}
+            onChange={(e) => onAct(e.target.value)}
+            placeholder="조치 내용 (바로 조치했다면 · 비우면 «조치 필요»)"
+          />
+          <PhraseChips kind="조치" value={act} onPick={onAct} />
+        </>
       )}
       {actionInfo && actionInfo.status === ACTION_OPEN && (
         <button className="ri-action open" onClick={() => go('actions')}>⚠ 조치 필요 · 조치 입력 ›</button>
@@ -509,7 +522,7 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
       {(photos.length > 0 || links.length > 0) && (
         <div className="photos sm">
           {photos.map((id) => (
-            <PhotoThumb key={id} id={id} onRemove={lockedPhotos.has(id) ? undefined : () => onPhotos(photos.filter((x) => x !== id))} />
+            <PhotoThumb key={id} id={id} editable={!lockedPhotos.has(id)} onRemove={lockedPhotos.has(id) ? undefined : () => onPhotos(photos.filter((x) => x !== id))} />
           ))}
           {photos.length === 0 && links.map((u, k) => (
             <a key={u} className="small" href={u} target="_blank" rel="noreferrer">📷 사진{links.length > 1 ? ' ' + (k + 1) : ' 보기'}</a>
@@ -652,6 +665,8 @@ function ItemInput({ item, value, onChange }: { item: CheckItem; value: ItemValu
         </div>
       );
     }
+    case 'qr':
+      return <QrField item={item} value={value} onChange={onChange} />;
     case 'date':
       return (
         <input
@@ -731,6 +746,47 @@ function PhotoButton({ ids, onChange, recordId, stamp, highlight, dim }: { ids: 
         {busy ? '…' : '📷'}
         {ids.length > 0 && <span className="cnt">{ids.length}</span>}
       </button>
+    </>
+  );
+}
+
+/** 서명: «서명하기»를 누르면 서명 칸이 열리고, 저장하면 서명 그림이 사진처럼 시트(드라이브)로 간다 */
+function SignField({ label, value, onChange, recordId, photos, onPhotos }: {
+  label: string; value: ItemValue | undefined; onChange: (v: ItemValue) => void; recordId: string; photos: string[]; onPhotos: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className={'btn sign-btn ' + (value ? 'done' : '')} onClick={() => setOpen(true)}>{value ? '✍ 서명함 · 다시 서명' : '✍ 서명하기'}</button>
+      {open && (
+        <SignatureDialog
+          title={`서명: ${label}`}
+          onClose={() => setOpen(false)}
+          onSave={async (blob) => {
+            const id = uid();
+            await db.photos.add({ id, recordId, blob, createdAt: Date.now() });
+            onPhotos([...photos, id]);
+            onChange('서명함');
+            setOpen(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** QR 확인: 설비 QR을 스캔해 그 자리에 왔는지 확인 (기준에 적은 내용과 다르면 이상) */
+function QrField({ item, value, onChange }: { item: CheckItem; value: ItemValue | undefined; onChange: (v: ItemValue) => void }) {
+  const [open, setOpen] = useState(false);
+  const v = value ? String(value) : '';
+  const ok = v && (!item.qrCode || v === item.qrCode);
+  return (
+    <>
+      <div className="qr-row">
+        <button className="btn" onClick={() => setOpen(true)}>📷 QR 스캔</button>
+        {v && <span className={ok ? 'ok-text' : 'bad-text'}>{ok ? '✓ ' : '✗ 다른 QR: '}{v}</span>}
+      </div>
+      {open && <QrScanDialog onClose={() => setOpen(false)} onResult={(t) => { onChange(t); setOpen(false); }} />}
     </>
   );
 }

@@ -5,6 +5,7 @@ import { go } from '../App';
 import { ACTION_OPEN, type CheckItem, type InspectionRecord } from '../types';
 import { compressImage, criteriaText, formatValue, numbered, stampNow } from '../util';
 import { sheetAct } from '../sheet/sync';
+import { PhraseChips } from '../components/FieldTools';
 
 const INSPECTOR_KEY = 'dc:inspector';
 
@@ -91,6 +92,7 @@ function ActionCard({ rec, item }: OpenAction) {
       {criteriaText(item) && <div className="small muted">{criteriaText(item)}</div>}
       {remark && <div className="small">💬 {remark}</div>}
       <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="조치 내용 (예: 오일 130ml로 보충, 호스 연결부 조임)" />
+      <PhraseChips kind="조치" value={text} onPick={setText} />
       <div className="row2">
         <input value={by} onChange={(e) => setBy(e.target.value)} placeholder="조치자 이름" />
         <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => addPhotos(e.target.files)} />

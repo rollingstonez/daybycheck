@@ -31,6 +31,12 @@ var PROTECT_VERSION = '4'; // 잠금 방식이 바뀌면 올린다 (한 번 모�
 var PHOTO_FOLDER = 'DayByCheck 사진'; // 드라이브 사진 폴더 (사진 폴더 / 탭 / 날짜 항목)
 var SPECIAL_INSPECTOR = '점검자';
 var SPECIAL_TIME = '점검시각';
+var SPECIAL_LOC = '점검위치';   // 저장할 때의 위치 (앱 설정에서 켠 경우에만, 누르면 지도)
+var PHRASE_TAB = '_상용구';     // 특이사항·조치에 자주 쓰는 문구 (이 탭을 고치면 앱 버튼이 바뀐다)
+var PHRASE_DEFAULT = [
+  ['특이사항', '이상 없음'], ['특이사항', '소음 있음'], ['특이사항', '누유 의심'], ['특이사항', '청소 필요'], ['특이사항', '부품 마모'],
+  ['조치', '청소 완료'], ['조치', '오일 보충'], ['조치', '조임 확인'], ['조치', '부품 교체'], ['조치', '담당자에게 보고'], ['조치', '다음 점검 때 재확인'],
+];
 var SPECIAL_REMARK = '특이사항'; // 점검표에 없는 이상을 적는 행 (없으면 첫 저장 때 자동으로 만든다)
 var PHOTO_LOG = '_사진기록';    // 사진 한 장 = 한 줄 (칸 안 미리보기 + 원본 링크)
 var PHOTO_COLOR = '#fce8b2';   // 사진이 있는 칸 배경 (연한 주황)
@@ -148,7 +154,29 @@ function read_(b) {
     var props = PropertiesService.getDocumentProperties();
     if (!firstTime && props.getProperty('guard') !== PROTECT_VERSION) { protectAll_(ss); props.setProperty('guard', PROTECT_VERSION); }
   } catch (e) { /* 잠금을 걸지 못해도 읽기는 계속 */ }
-  return { ok: true, name: ss.getName(), tabs: tabs, approved: approved_(ss, tabs), pinRequired: !!ADMIN_PIN, corrections: readCorrections_(ss), actions: readActions_(ss) };
+  return { ok: true, name: ss.getName(), tabs: tabs, approved: approved_(ss, tabs), pinRequired: !!ADMIN_PIN, corrections: readCorrections_(ss), actions: readActions_(ss), phrases: readPhrases_(ss) };
+}
+
+/** _상용구 탭: [{ kind: 특이사항|조치|공통, text }]. 없으면 기본 문구로 만든다 */
+function readPhrases_(ss) {
+  try {
+    var sh = ss.getSheetByName(PHRASE_TAB);
+    if (!sh) {
+      sh = ss.insertSheet(PHRASE_TAB, ss.getNumSheets());
+      sh.getRange(1, 1, 1, 2).setValues([['구분 (특이사항/조치/공통)', '문구']]).setFontWeight('bold').setBackground('#f1f3f4');
+      sh.getRange(2, 1, PHRASE_DEFAULT.length, 2).setValues(PHRASE_DEFAULT);
+      sh.setFrozenRows(1);
+      sh.setColumnWidth(1, 170);
+      sh.setColumnWidth(2, 260);
+      sh.setTabColor('#9334e6');
+    }
+    if (sh.getLastRow() < 2) return [];
+    return sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues()
+      .map(function (r) { return { kind: dc_str(r[0]) || '공통', text: dc_str(r[1]) }; })
+      .filter(function (p) { return p.text; });
+  } catch (e) {
+    return [];
+  }
 }
 
 function stamp_() {
@@ -326,7 +354,7 @@ function submit_(b) {
     // 점검자·점검시각 행이 없으면 맨 아래에 추가
     var labels = dc_labels(grid, L);
     var first = L.hr + 1;
-    [SPECIAL_INSPECTOR, SPECIAL_TIME].forEach(function (s) {
+    [SPECIAL_INSPECTOR, SPECIAL_TIME].concat(b.location ? [SPECIAL_LOC] : []).forEach(function (s) {
       if (dc_findRow(labels, s, first) < 0) {
         var last = sh.getLastRow() + 1;
         sh.getRange(last, L.lc + 1).setValue(s);
@@ -357,7 +385,7 @@ function submit_(b) {
       { label: SPECIAL_INSPECTOR, value: b.inspector || '' },
       // 점검시각: 실제로 입력한 날짜와 시각 (지난 날짜를 나중에 입력해도 언제 입력했는지 남는다)
       { label: SPECIAL_TIME, value: b.inputAt ? "'" + b.inputAt : b.time ? "'" + b.time : '' },
-    ]);
+    ]).concat(b.location ? [{ label: SPECIAL_LOC, value: b.location }] : []);
     entries.forEach(function (en) {
       var r = dc_findRow(labels, en.label, first);
       if (r < 0) { missing.push(en.label); return; }
@@ -368,6 +396,16 @@ function submit_(b) {
         // 점검자: 비어 있으면 기록, 다른 사람이 이어서 입력하면 이름을 덧붙임
         if (val !== '' && cur === '') cell.setValue(val);
         else if (val !== '' && String(cur).indexOf(String(val)) < 0) cell.setValue(cur + ', ' + val);
+        return;
+      }
+      if (en.label === SPECIAL_LOC) {
+        // 위치: «37.56650, 126.97800 (±20m)» 를 누르면 구글 지도. 처음 저장한 위치를 유지
+        var lp = String(val).split(',');
+        if (cur === '' && lp.length >= 2) {
+          var lat = Number(lp[0]), lng = Number(lp[1]), acc = Number(lp[2]);
+          var txt = lat.toFixed(5) + ', ' + lng.toFixed(5) + (isNaN(acc) ? '' : ' (±' + Math.round(acc) + 'm)');
+          cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText(txt).setLinkUrl('https://maps.google.com/?q=' + lat + ',' + lng).build());
+        }
         return;
       }
       if (en.label === SPECIAL_TIME) {
@@ -1027,8 +1065,10 @@ function savePhotos_(tab, date, label, photos) {
   var clean = String(label).replace(/[\\/:*?"<>|]/g, '');
   var folder = folder_(folder_(folder_(DriveApp.getRootFolder(), PHOTO_FOLDER), tab), date + ' ' + clean);
   var saved = photos.map(function (p) {
-    var name = date + '_' + clean + '_' + String(p.id).slice(0, 6) + '.jpg';
-    var f = folder.createFile(Utilities.newBlob(Utilities.base64Decode(p.data), 'image/jpeg', name));
+    var mime = p.mime || 'image/jpeg'; // 사진(jpeg)·서명(png)·음성 메모(webm/mp4)
+    var ext = /png/.test(mime) ? '.png' : /webm/.test(mime) ? '.webm' : /mp4|m4a|aac/.test(mime) ? '.m4a' : /ogg/.test(mime) ? '.ogg' : '.jpg';
+    var name = date + '_' + clean + '_' + (/^audio/.test(mime) ? '음성_' : '') + String(p.id).slice(0, 6) + ext;
+    var f = folder.createFile(Utilities.newBlob(Utilities.base64Decode(p.data), mime, name));
     return { id: p.id, url: f.getUrl() };
   });
   var files = [], it = folder.getFiles();
@@ -1230,6 +1270,7 @@ function dc_read(grid, notes, fmt, year, links) {
     });
     if (label === SPECIAL_INSPECTOR) inspector = vals;
     else if (label === SPECIAL_TIME) time = vals;
+    else if (label === SPECIAL_LOC) continue; // 위치 행은 점검 항목이 아니다
     else {
       var it = { row: r + 1, label: label, criteria: dc_criteria(L, row), values: vals, photos: photos, memos: memos };
       if (L.cols.unit >= 0) it.unit = dc_str(row[L.cols.unit]);
@@ -1785,6 +1826,9 @@ function dc_kind(label, criteria, values, unitCol) {
   var c = String(criteria || '').replace(/사진|📷/g, '').replace(/필수/g, '').replace(/^[\s,·/]+|[\s,·/]+$/g, '').trim();
   var k = { type: 'memo', unit: unit, min: null, max: null, bad: [], opts: [], from: null, to: null, cum: false, due: null, crit: c };
   if (/^(특이사항|비고|메모)$/.test(String(label).trim())) return k;
+  if (/^서명$/.test(c)) { k.type = 'sign'; return k; }
+  var qm = c.match(/^qr\s*(?:[:：]\s*(.+))?$/i);
+  if (qm) { k.type = 'qr'; k.opts = qm[1] ? [qm[1].trim()] : []; return k; }
   var m = c.match(/^(복수|여러\s*개|다중)\s*[:：]\s*(.+)$/);
   if (m) {
     k.type = 'multi';
@@ -1850,6 +1894,7 @@ function dc_isBad(k, v) {
     return k.bad.some(function (b) { return b.toLowerCase() === s; });
   }
   if (k.type === 'multi') return dc_str(v) !== '' && !dc_isNA(v);
+  if (k.type === 'qr') return k.opts.length > 0 && dc_str(v) !== k.opts[0]; // 다른 설비의 QR
   return false;
 }
 

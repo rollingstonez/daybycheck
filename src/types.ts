@@ -1,6 +1,6 @@
 // 데이터 구조는 구글 시트 한 칸·한 줄에 그대로 옮겨 쓸 수 있도록 단순하게 유지한다.
 
-export type ItemType = 'yesno' | 'number' | 'choice' | 'memo' | 'photo' | 'multi' | 'scale' | 'date';
+export type ItemType = 'yesno' | 'number' | 'choice' | 'memo' | 'photo' | 'multi' | 'scale' | 'date' | 'sign' | 'qr';
 
 export const ITEM_TYPE_LABEL: Record<ItemType, string> = {
   yesno: '예 / 아니오',
@@ -11,6 +11,8 @@ export const ITEM_TYPE_LABEL: Record<ItemType, string> = {
   multi: '여러 개 고르기',
   scale: '점수',
   date: '날짜',
+  sign: '서명',
+  qr: 'QR 확인',
 };
 
 /** 앱에서 직접 만드는 점검표에서 고를 수 있는 입력 방식 (나머지는 시트 «기준» 칸으로) */
@@ -45,6 +47,8 @@ export interface CheckItem {
   integer?: boolean;
   /** date: 기한 (이 날수 안에 다가오거나 지나면 이상). 없으면 판정하지 않는 날짜 */
   dueDays?: number;
+  /** qr: 맞아야 하는 QR 내용 (설비 이름표). 다르면 이상 */
+  qrCode?: string;
   /** 사진 버튼 표시 */
   photo?: boolean;
   /** 일련번호 (시트의 «번호» 칸, 예: 01). 앱 전용 점검표는 비어 있고 화면에서는 순서대로 01, 02 … */
@@ -113,6 +117,8 @@ export interface InspectionRecord {
   tab?: string;
   /** 점검 시각 HH:mm */
   time?: string;
+  /** 저장할 때의 위치 «위도,경도,정확도(m)» (설정에서 켠 경우) */
+  location?: string;
   /** 항목별 사진 (photos 표의 id) */
   photos?: Record<string, string[]>;
   /** 사진에 붙인 한 줄 설명 (항목별, 예: "호스 연결부에 기름 맺힘") */
