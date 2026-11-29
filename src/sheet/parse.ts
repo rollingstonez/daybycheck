@@ -1,4 +1,4 @@
-import type { CheckItem } from '../types';
+import { NA_OPTIONS, type CheckItem } from '../types';
 
 /** 시트 한 행 (Code.gs 의 dc_read 결과) */
 export interface SheetItem {
@@ -97,16 +97,36 @@ export function toCheckItem(tab: string, si: SheetItem): CheckItem {
   };
   const c = trimSep(crit.replace(/필수/g, '').replace(/\s*,\s*,\s*/g, ', '));
   if (/^(특이사항|비고|메모)$/.test(si.label.trim())) return base;
+  const isNA = (o: string) => NA_OPTIONS.includes(o.trim().toLowerCase());
+  const integer = !!unit && /^(개|ea|건|대|명|회|병|통)$/i.test(unit.trim());
+
+  // 0) 시트 «기준» 칸의 입력 방식 표시 (Code.gs 의 dc_kind 와 같은 규칙)
+  let m = c.match(/^(복수|여러\s*개|다중)\s*[:：]\s*(.+)$/);
+  if (m) return { ...base, type: 'multi', options: m[2].split(/[/,]/).map((s) => s.trim()).filter(Boolean) };
+  m = c.match(/(\d+)\s*[~∼〜]\s*(\d+)\s*점/);
+  if (m) {
+    const r = parseRange(trimSep(c.replace(m[0], '')));
+    return { ...base, type: 'scale', scaleFrom: +m[1], scaleTo: +m[2], ...(r ?? {}) };
+  }
+  if (/기한|유효/.test(c)) {
+    const dm = c.match(/(\d+)\s*일/);
+    return { ...base, type: 'date', dueDays: dm ? +dm[1] : 0 };
+  }
+  if (/^날짜$/.test(c)) return { ...base, type: 'date' };
+  if (/누적/.test(c)) {
+    const r = parseRange(c.replace(/누적|사용량|[,·]/g, ' ').trim());
+    return { ...base, type: 'number', cumulative: true, ...(r ?? {}) };
+  }
 
   // 1) 기준에 선택지 (on/off, up/down, 양호/보통/불량)
   if (c && c.includes('/') && !parseRange(c)) {
     const options = c.split('/').map((s) => s.trim()).filter(Boolean);
-    if (options.length >= 2) return { ...base, type: 'choice', options, badOptions: options.slice(1) };
+    if (options.length >= 2) return { ...base, type: 'choice', options, badOptions: options.slice(1).filter((o) => !isNA(o)) };
   }
   // 2) 숫자 기준
   const range = c ? parseRange(c) : null;
-  if (range) return { ...base, type: 'number', ...range };
-  if (/숫자|수치/.test(c) || unit) return { ...base, type: 'number' };
+  if (range) return { ...base, type: 'number', integer, ...range };
+  if (/숫자|수치|수량|개수/.test(c) || unit) return { ...base, type: 'number', integer };
   if (/메모|글|텍스트/.test(c)) return base;
 
   // 3) 기준이 없으면 지금까지 적힌 값으로 추측

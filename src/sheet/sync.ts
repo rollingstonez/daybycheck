@@ -212,6 +212,16 @@ function ymOfTab(t: SheetTab): string {
   return t.ym || tabYM(p, y, m);
 }
 
+/** 누적(계량기) 항목: 이 날짜 바로 전에 기록된 숫자 값 */
+function prevValue(values: Record<string, string | number>, date: string): number | undefined {
+  let best: { d: string; v: number } | undefined;
+  for (const [d, raw] of Object.entries(values)) {
+    const v = Number(raw);
+    if (d < date && raw !== '' && !isNaN(v) && (!best || d > best.d)) best = { d, v };
+  }
+  return best?.v;
+}
+
 /** 탭 하나의 기록들 (한 날짜 = 한 기록). 이 기기에서 아직 못 보낸 날짜는 건드리지 않는다 */
 function recordsOfTab(
   checklistId: string,
@@ -260,7 +270,7 @@ function recordsOfTab(
       // 점검시각 칸은 «2026-11-29 22:53» (입력 날짜+시각) 또는 예전 «22:53». 화면에는 시각만
       time: t.time[date] ? String(t.time[date]).trim().slice(-5) : undefined,
       values,
-      abnormal: items.filter((it) => isAbnormal(it, values[it.id])).map((it) => it.id),
+      abnormal: items.filter((it, i) => isAbnormal(it, values[it.id], { date, prev: prevValue(t.items[i]?.values ?? {}, date) })).map((it) => it.id),
       itemsSnapshot: items,
       photos: p?.photos,
       photoLinks,

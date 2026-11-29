@@ -336,3 +336,12 @@ h3.sec .link { font: inherit; color: inherit; padding: 0; }
 .action-card { display: flex; flex-direction: column; gap: 8px; border-left: 4px solid var(--bad); }
 .action-title { font-size: 18px; font-weight: 700; }
 .action-card textarea { width: 100%; }
+.ri-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ri-chips button { border: 2px solid var(--line); background: var(--card); border-radius: 999px; padding: 8px 14px; font-size: 15px; font-weight: 700; cursor: pointer; color: inherit; }
+.ri-chips button.on.ok { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.ri-chips button.on.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
+.ri-scale button { min-width: 44px; }
+.ri-date { min-width: 150px; }
+.ri-usage { font-size: 13px; color: var(--muted); font-weight: 600; }
+.ri-seg.ri-scale { display: flex; flex-wrap: nowrap; }
+.ri-seg.ri-scale button { flex: 1 1 0; min-width: 0; }

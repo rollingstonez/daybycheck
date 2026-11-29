@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { go } from '../App';
-import { ACTION_DONE, ACTION_OPEN, type ActionInfo, type CheckItem, type Correction, type InspectionRecord, type ItemValue } from '../types';
-import { compressImage, criteriaText, formatValue, hhmm, isAbnormal, itemNo, numbered, stampNow, today, uid } from '../util';
+import { ACTION_DONE, ACTION_OPEN, NA_OPTIONS, type ActionInfo, type CheckItem, type Correction, type InspectionRecord, type ItemValue } from '../types';
+import { compressImage, criteriaText, formatValue, hhmm, isAbnormal, itemNo, numbered, stampNow, today, uid, usageOf, type JudgeCtx } from '../util';
 import PhotoThumb from '../components/PhotoThumb';
 import { getConfig, sheetRecordId, syncNow, useSyncState } from '../sheet/sync';
 import { correctRecord } from '../correct';
@@ -39,6 +39,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
   const [savedId, setSavedId] = useState<string | null>(null);
   const savedRec = useLiveQuery(() => (savedId ? db.records.get(savedId) : undefined), [savedId]);
   const sync = useSyncState();
+  const pastRecs = useLiveQuery(() => (checklistId ? db.records.where('checklistId').equals(checklistId).toArray() : []), [checklistId]);
   // 사진은 찍는 즉시 이 id로 기기에 저장해 둔다
   const tempId = useMemo(() => recordId ?? 'tmp-' + uid(), [recordId]);
   const draftKey = `dc:draft:${checklistId}:${recordId ?? 'new'}`;
@@ -77,6 +78,16 @@ export default function Inspect({ checklistId, recordId }: Props) {
   if (checklist === null) return <div className="page">점검표를 찾을 수 없습니다.</div>;
 
   const items = itemsForDate(checklist, date);
+  // 누적(계량기) 항목: 이 날짜 바로 전에 기록된 값 (사용량 = 이번 값 − 지난 값)
+  const ctxOf = (item: CheckItem): JudgeCtx => {
+    if (!item.cumulative) return { date };
+    let best: { d: string; v: number } | undefined;
+    for (const r of pastRecs ?? []) {
+      const v = Number(r.values[item.id]);
+      if (r.date < date && r.values[item.id] !== undefined && r.values[item.id] !== '' && !isNaN(v) && (!best || r.date > best.d)) best = { d: r.date, v };
+    }
+    return { date, prev: best?.v };
+  };
   // «이상 발견» 사진·메모가 들어갈 행: 점검표에 «특이사항» 항목이 있으면 그것, 없으면 저장할 때 새로 만든다
   const remarkInList = items.find((i) => (i.sheetLabel ?? i.label).trim() === REMARK_LABEL);
   const remark: CheckItem = remarkInList ?? {
@@ -102,7 +113,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
   };
 
   const filled = items.filter(filledOf).length;
-  const abnormalNow = items.filter((i) => isAbnormal(i, values[i.id]));
+  const abnormalNow = items.filter((i) => isAbnormal(i, values[i.id], ctxOf(i)));
   const newItems = items.filter((i) => !isLocked(i) && i.type !== 'photo' && hasValue(values[i.id]));
   const newPhotoCount = Object.values(photos).flat().filter((id) => !lockedPhotos.has(id)).length;
 
@@ -269,6 +280,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
             missing={missing.includes(item.id)}
             recordId={tempId}
             no={itemNo(item, items)}
+            ctx={ctxOf(item)}
             stamp={[checklist.name, numbered(item, items) + (item.unit ? ` (${item.unit})` : '')]}
             locked={isLocked(item)}
             lockedPhotos={lockedPhotos}
@@ -330,7 +342,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
             </div>
             <ul className="confirm-list">
               {newItems.map((i) => {
-                const bad = isAbnormal(i, values[i.id]);
+                const bad = isAbnormal(i, values[i.id], ctxOf(i));
                 return (
                   <li key={i.id} className={bad ? 'bad' : ''}>
                     <span>{numbered(i, items)}</span>
@@ -419,18 +431,21 @@ interface RowProps {
   onAct: (t: string) => void;
   /** 시트의 조치 상태 */
   actionInfo?: ActionInfo;
+  /** 판정에 필요한 주변 정보 (누적 항목의 지난 값, 점검 날짜) */
+  ctx: JudgeCtx;
 }
 
 /** 시트의 한 행 = 화면의 한 줄:  [유량]  (ml)  [ 150 ]  📷   (저장된 값은 🔒 + 정정) */
-function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, stamp, locked, lockedPhotos, onCorrect, corrections, links, note, onNote, no, act, onAct, actionInfo }: RowProps) {
-  const bad = isAbnormal(item, value);
+function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, stamp, locked, lockedPhotos, onCorrect, corrections, links, note, onNote, no, act, onAct, actionInfo, ctx }: RowProps) {
+  const bad = isAbnormal(item, value, ctx);
+  const usage = usageOf(item, value, ctx);
   const crit = criteriaText(item);
   // 특이사항: 항목마다 한 줄. 평소엔 «+ 특이사항» 글자만, 사진을 찍었거나 기준을 벗어나면 바로 칸이 열린다
   const [noteOpen, setNoteOpen] = useState(false);
   const showNote = item.type !== 'memo' && (noteOpen || !!note || photos.length > 0 || bad);
   // 📷 는 어느 항목에나 항상 있다. 사진이 필요한 항목·기준 벗어난 항목에서만 진하게
   const camStrong = item.photo || item.type === 'photo' || bad || photos.length > 0;
-  const wide = item.type === 'memo' || (item.type === 'choice' && ((item.options?.length ?? 0) > 2 || (item.options ?? []).some((o) => o.length > 4)));
+  const wide = item.type === 'memo' || item.type === 'multi' || item.type === 'scale' || item.type === 'date' || (item.type === 'choice' && ((item.options?.length ?? 0) > 2 || (item.options ?? []).some((o) => o.length > 4)));
   const lockedView = (
     <>
       <div className="ri-locked">
@@ -458,6 +473,11 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
         <PhotoButton ids={photos} onChange={onPhotos} recordId={recordId} stamp={stamp} highlight={!!item.photo && photos.length === 0} dim={!camStrong} />
       </div>
       {wide && (locked ? <div className="ri-locked-row">{lockedView}</div> : <ItemInput item={item} value={value} onChange={onChange} />)}
+      {item.cumulative && (
+        <div className={'ri-usage ' + (bad ? 'bad-text' : '')}>
+          {ctx.prev === undefined ? '지난 기록이 없어 사용량은 다음 점검부터 계산됩니다' : `지난 값 ${ctx.prev.toLocaleString()}${item.unit ?? ''}${usage !== undefined ? ` → 사용량 ${usage.toLocaleString()}${item.unit ?? ''}` : ''}`}
+        </div>
+      )}
       {showNote && (
         <input
           className="ri-in ri-memo ri-note"
@@ -598,7 +618,49 @@ function ItemInput({ item, value, onChange }: { item: CheckItem; value: ItemValu
       );
     }
     case 'number':
-      return <NumberInput value={value} onChange={onChange} />;
+      return <NumberInput value={value} onChange={onChange} integer={item.integer} />;
+    case 'scale': {
+      const from = item.scaleFrom ?? 1, to = item.scaleTo ?? 5;
+      const cur = value === null || value === undefined || value === '' ? null : Number(value);
+      return (
+        <div className="ri-seg ri-scale">
+          {Array.from({ length: to - from + 1 }, (_, i) => from + i).map((n) => {
+            const bad = (item.min !== undefined && n < item.min) || (item.max !== undefined && n > item.max);
+            return (
+              <button key={n} className={cur === n ? (bad ? 'on bad' : 'on ok') : ''} onClick={() => onChange(cur === n ? null : n)}>
+                {n}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+    case 'multi': {
+      // 여러 개 고르기: «누수, 소음» 처럼 쉼표로 이어서 저장. «이상 없음»은 다른 것과 함께 고를 수 없다
+      const picked = value ? String(value).split(/\s*,\s*/).filter(Boolean) : [];
+      const none = picked.length === 1 && NA_OPTIONS.includes(picked[0].toLowerCase());
+      const toggle = (o: string) => {
+        const next = picked.includes(o) ? picked.filter((x) => x !== o) : [...picked.filter((x) => !NA_OPTIONS.includes(x.toLowerCase())), o];
+        onChange(next.length ? next.join(', ') : null);
+      };
+      return (
+        <div className="ri-chips">
+          <button className={none ? 'on ok' : ''} onClick={() => onChange(none ? null : '이상 없음')}>이상 없음</button>
+          {(item.options ?? []).map((o) => (
+            <button key={o} className={picked.includes(o) ? 'on bad' : ''} onClick={() => toggle(o)}>{o}</button>
+          ))}
+        </div>
+      );
+    }
+    case 'date':
+      return (
+        <input
+          className="ri-in ri-date"
+          type="date"
+          value={value ? String(value).slice(0, 10) : ''}
+          onChange={(e) => onChange(e.target.value || null)}
+        />
+      );
     case 'memo':
       return (
         <input
@@ -615,7 +677,7 @@ function ItemInput({ item, value, onChange }: { item: CheckItem; value: ItemValu
   }
 }
 
-function NumberInput({ value, onChange }: { value: ItemValue | undefined; onChange: (v: ItemValue) => void }) {
+function NumberInput({ value, onChange, integer }: { value: ItemValue | undefined; onChange: (v: ItemValue) => void; integer?: boolean }) {
   // 입력 중 "12." 같은 상태를 유지하기 위해 문자열로 따로 들고 있음
   const [text, setText] = useState(value === null || value === undefined ? '' : String(value));
   useEffect(() => {
@@ -626,12 +688,12 @@ function NumberInput({ value, onChange }: { value: ItemValue | undefined; onChan
   return (
     <input
       className="ri-in ri-num"
-      inputMode="decimal"
+      inputMode={integer ? 'numeric' : 'decimal'}
       enterKeyHint="next"
       value={text}
       onKeyDown={(e) => e.key === 'Enter' && focusNext(e.currentTarget)}
       onChange={(e) => {
-        const t = e.target.value.replace(/[^0-9.\-]/g, '');
+        const t = e.target.value.replace(integer ? /[^0-9]/g : /[^0-9.\-]/g, '');
         setText(t);
         const n = parseFloat(t);
         onChange(t === '' || isNaN(n) ? null : n);

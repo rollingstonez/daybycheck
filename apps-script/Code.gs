@@ -285,7 +285,7 @@ function correct_(b) {
         var hasPhoto = blk.ph >= 0 && Number(grid[r][blk.ph]) > 0;
         var ash = SpreadsheetApp.getActive().getSheetByName(ACTION_TAB);
         var f = ash ? findAction_(ash, b.tab, b.date, b.label) : { row: -1, status: '' };
-        if (dc_isBad(k, b.value)) {
+        if (dc_isBadAt(k, it.values, b.date, b.value)) {
           var st = recordBad_({ tab: b.tab, date: b.date, no: it.no, label: dc_str(b.label), value: b.value, crit: k.crit, by: b.inspector || '', inspector: b.inspector || '', stamp: stamp });
           if (f.row >= 0) ash.getRange(f.row, actionCols_(ash)['값']).setNumberFormat('@').setValue(String(b.value));
           paintValue_(cell, st, hasPhoto);
@@ -419,7 +419,7 @@ function submit_(b) {
       var it = itemOf[dc_str(en.label)];
       var k = it ? dc_itemKind(it) : null;
       var now = d === 'write' ? val : cur; // 이미 기록된 칸이면 그 값으로 판단
-      var bad = !!(k && dc_isBad(k, now));
+      var bad = !!(k && dc_isBadAt(k, it.values, b.date, now));
       var action = dc_str(en.action);
       var state = '';
       if (bad) {
@@ -685,7 +685,7 @@ function flagMissing_(ss, tabs) {
     t.items.forEach(function (it) {
       var k = dc_itemKind(it);
       Object.keys(it.values).forEach(function (date) {
-        if (!dc_isBad(k, it.values[date]) || have[t.tab + dc_SEP + date + dc_SEP + it.label]) return;
+        if (!dc_isBadAt(k, it.values, date, it.values[date]) || have[t.tab + dc_SEP + date + dc_SEP + it.label]) return;
         todo.push({ tab: t.tab, date: date, it: it, k: k });
       });
     });
@@ -1763,19 +1763,65 @@ var DC_PAIRS = [
 ];
 var DC_NORMAL = ['o', '정상', '양호', 'ok', '합격', '적합'];
 
-/** 한 행 → { type: number|choice|memo, unit, min, max, bad[], crit }  (unitCol: 단위 칸이 따로 있으면 그 값) */
+/** 고를 수 있지만 «이상»으로 세지 않는 답 */
+var DC_NA = ['해당없음', '해당 없음', '미해당', 'n/a', 'na', '없음', '이상 없음', '이상없음'];
+function dc_isNA(s) { return DC_NA.indexOf(dc_str(s).toLowerCase()) >= 0; }
+
+/**
+ * 한 행 → 입력 방식과 이상 판정 기준 (앱의 src/sheet/parse.ts toCheckItem 과 같은 규칙)
+ *  «기준» 칸 쓰는 법
+ *   on/off · 양호/주의/위험/해당없음   선택 (맨 앞이 정상, «해당없음»은 이상이 아님)
+ *   복수: 누수/파손/오염/소음        여러 개 고르기 (하나라도 고르면 이상, «이상 없음» 버튼)
+ *   100~150 · 40 이상 · 95 이하        숫자
+ *   1~5점 (, 3 이상)                  점수 버튼 (뒤의 범위를 벗어나면 이상)
+ *   누적 (, 사용량 500 이하)           계량기: 지난 값과의 차이(사용량)를 자동 계산해 판정
+ *   기한 (30일)                        날짜: 기한이 지났거나 30일 안에 다가오면 이상
+ *   날짜                               날짜 (판정 없음)
+ *  단위가 «개·EA·건·대·명»이면 정수 수량
+ * 돌려주는 값: { type: number|choice|multi|scale|date|memo, unit, min, max, bad[], opts[], from, to, cum, due, crit }
+ */
 function dc_kind(label, criteria, values, unitCol) {
   var unit = dc_str(unitCol) || dc_splitUnit(label).unit;
   var c = String(criteria || '').replace(/사진|📷/g, '').replace(/필수/g, '').replace(/^[\s,·/]+|[\s,·/]+$/g, '').trim();
-  var k = { type: 'memo', unit: unit, min: null, max: null, bad: [], crit: c };
+  var k = { type: 'memo', unit: unit, min: null, max: null, bad: [], opts: [], from: null, to: null, cum: false, due: null, crit: c };
   if (/^(특이사항|비고|메모)$/.test(String(label).trim())) return k;
+  var m = c.match(/^(복수|여러\s*개|다중)\s*[:：]\s*(.+)$/);
+  if (m) {
+    k.type = 'multi';
+    k.opts = m[2].split(/[\/,]/).map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+    return k;
+  }
+  m = c.match(/(\d+)\s*[~∼〜]\s*(\d+)\s*점/);
+  if (m) {
+    k.type = 'scale'; k.from = +m[1]; k.to = +m[2];
+    var sr = dc_range(c.replace(m[0], '').replace(/^[\s,·]+|[\s,·]+$/g, ''));
+    if (sr) { k.min = sr.min; k.max = sr.max; }
+    return k;
+  }
+  if (/기한|유효/.test(c)) {
+    k.type = 'date';
+    var dm = c.match(/(\d+)\s*일/);
+    k.due = dm ? +dm[1] : 0;
+    return k;
+  }
+  if (/^날짜$/.test(c)) { k.type = 'date'; return k; }
+  if (/누적/.test(c)) {
+    k.type = 'number'; k.cum = true;
+    var cr = dc_range(c.replace(/누적|사용량|[,·]/g, ' ').trim());
+    if (cr) { k.min = cr.min; k.max = cr.max; }
+    return k;
+  }
   if (c && c.indexOf('/') >= 0 && !dc_range(c)) {
     var opts = c.split('/').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-    if (opts.length >= 2) { k.type = 'choice'; k.bad = opts.slice(1); return k; }
+    if (opts.length >= 2) {
+      k.type = 'choice'; k.opts = opts;
+      k.bad = opts.slice(1).filter(function (o) { return !dc_isNA(o); });
+      return k;
+    }
   }
   var r = c ? dc_range(c) : null;
   if (r) { k.type = 'number'; k.min = r.min; k.max = r.max; return k; }
-  if (/숫자|수치/.test(c) || unit) { k.type = 'number'; return k; }
+  if (/숫자|수치|수량|개수/.test(c) || unit) { k.type = 'number'; return k; }
   if (/메모|글|텍스트/.test(c)) return k;
   var vals = values.filter(function (v) { return v !== '' && v !== null && v !== undefined; });
   if (vals.length && vals.every(function (v) { return dc_num(v) !== null; })) { k.type = 'number'; return k; }
@@ -1791,9 +1837,10 @@ function dc_kind(label, criteria, values, unitCol) {
   return k;
 }
 
+/** 값 하나만 보고 판정 (누적·기한처럼 다른 값이 필요한 것은 dc_isBadAt) */
 function dc_isBad(k, v) {
   if (v === '' || v === null || v === undefined) return false;
-  if (k.type === 'number') {
+  if (k.type === 'number' || k.type === 'scale') {
     var n = dc_num(v);
     if (n === null) return false;
     return (k.min !== null && n < k.min) || (k.max !== null && n > k.max);
@@ -1802,7 +1849,45 @@ function dc_isBad(k, v) {
     var s = String(v).trim().toLowerCase();
     return k.bad.some(function (b) { return b.toLowerCase() === s; });
   }
+  if (k.type === 'multi') return dc_str(v) !== '' && !dc_isNA(v);
   return false;
+}
+
+/** 누적(계량기): 이 날짜 바로 전에 기록된 값 */
+function dc_prevValue(values, date) {
+  var best = null, bestDate = '';
+  Object.keys(values || {}).forEach(function (d) {
+    if (d < date && d > bestDate && dc_num(values[d]) !== null) { best = dc_num(values[d]); bestDate = d; }
+  });
+  return best;
+}
+
+/** 누적이면 사용량(지난 값과의 차이), 아니면 null */
+function dc_usage(k, values, date, v) {
+  if (!k.cum) return null;
+  var n = dc_num(v), p = dc_prevValue(values, date);
+  return n === null || p === null ? null : dc_round(n - p);
+}
+
+/** 날짜 «yyyy-MM-dd» → 그 날 0시의 시각(ms) */
+function dc_dayMs(s) {
+  var m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null;
+}
+
+/** 칸 하나 판정: 점검 날짜(date)와 그 항목의 다른 날 값(values)까지 본다 */
+function dc_isBadAt(k, values, date, v) {
+  if (v === '' || v === null || v === undefined) return false;
+  if (k.cum) {
+    var u = dc_usage(k, values, date, v);
+    return u !== null && ((k.min !== null && u < k.min) || (k.max !== null && u > k.max));
+  }
+  if (k.type === 'date') {
+    if (k.due === null) return false;
+    var exp = dc_dayMs(dc_isDate(v) ? dc_dateStr(v) : v), at = dc_dayMs(date);
+    return exp !== null && at !== null && exp <= at + k.due * 86400000;
+  }
+  return dc_isBad(k, v);
 }
 
 function dc_round(n) { return Math.round(n * 100) / 100; }
@@ -1823,7 +1908,17 @@ function dc_reportGrid(tab, data, month, todayStr, nowText, actions) {
   var dates = data.dates.filter(function (d) { return d.slice(0, 7) === month; }).sort();
   var items = data.items.map(function (it) {
     var vals = dates.map(function (d) { return it.values[d]; });
-    return { it: it, k: dc_kind(it.label, it.criteria, vals, it.unit), name: (it.no ? it.no + ' ' : '') + it.label };
+    var k = dc_kind(it.label, it.criteria, vals, it.unit);
+    var name = (it.no ? it.no + ' ' : '') + it.label;
+    if (k.cum) {
+      // 계량기(누적): 보고서는 읽은 값 대신 날마다의 사용량(전날 값과의 차이)으로
+      var use = {};
+      Object.keys(it.values).forEach(function (d) { var u = dc_usage(k, it.values, d, it.values[d]); if (u !== null) use[d] = u; });
+      it = { row: it.row, label: it.label, criteria: it.criteria, unit: it.unit, no: it.no, values: use, photos: it.photos, memos: it.memos };
+      k = { type: 'number', unit: k.unit, min: k.min, max: k.max, bad: [], opts: [], cum: false, due: null, crit: k.crit };
+      name += ' 사용량';
+    }
+    return { it: it, k: k, name: name };
   });
 
   var rows = [], meta = { title: 0, sub: 1, sections: [], headers: [], bad: [], photo: [], links: [], daily: { header: 0, first: 0, count: 0, cols: [] } };
@@ -1851,7 +1946,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText, actions) {
   items.forEach(function (x) {
     dates.forEach(function (d) {
       var v = x.it.values[d];
-      var bad = dc_isBad(x.k, v);
+      var bad = dc_isBadAt(x.k, x.it.values, d, v);
       var ph = x.it.photos[d] || [];
       if (bad || ph.length) events.push({ date: d, x: x, value: v === undefined ? '' : v, bad: bad, photos: ph, memo: (x.it.memos && x.it.memos[d]) || '' });
     });
@@ -1899,18 +1994,20 @@ function dc_reportGrid(tab, data, month, todayStr, nowText, actions) {
   meta.headers.push(push(['항목', '단위', '기준', '입력', '합계', '평균', '최소', '최대', '결과 분포', '이상', '이상 날짜']));
   items.forEach(function (x) {
     var vals = dates.map(function (d) { return x.it.values[d]; }).filter(function (v) { return v !== '' && v !== undefined && v !== null; });
-    var badDates = dates.filter(function (d) { return dc_isBad(x.k, x.it.values[d]); });
+    var badDates = dates.filter(function (d) { return dc_isBadAt(x.k, x.it.values, d, x.it.values[d]); });
     var row = [x.name, x.k.unit, x.k.crit, vals.length, '', '', '', '', '', badDates.length || '', badDates.map(dc_dayText).join(', ')];
-    if (x.k.type === 'number') {
+    if (x.k.type === 'number' || x.k.type === 'scale') {
       var nums = vals.map(dc_num).filter(function (n) { return n !== null; });
       if (nums.length) {
         var sum = nums.reduce(function (s, n) { return s + n; }, 0);
         row[4] = dc_round(sum); row[5] = dc_round(sum / nums.length);
         row[6] = Math.min.apply(null, nums); row[7] = Math.max.apply(null, nums);
       }
-    } else if (x.k.type === 'choice') {
+    } else if (x.k.type === 'choice' || x.k.type === 'multi') {
       var cnt = {}, order = [];
-      vals.forEach(function (v) { var s = String(v); if (!(s in cnt)) { cnt[s] = 0; order.push(s); } cnt[s]++; });
+      vals.forEach(function (v) {
+        (x.k.type === 'multi' ? String(v).split(/\s*,\s*/) : [String(v)]).forEach(function (s) { if (!s) return; if (!(s in cnt)) { cnt[s] = 0; order.push(s); } cnt[s]++; });
+      });
       row[8] = order.map(function (s) { return s + ' ' + cnt[s]; }).join(' · ');
     }
     var r = push(row);
@@ -1936,7 +2033,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText, actions) {
   push([]);
 
   // 그래프 자료: 날짜별 숫자 값
-  var numeric = items.filter(function (x) { return x.k.type === 'number'; });
+  var numeric = items.filter(function (x) { return x.k.type === 'number' || x.k.type === 'scale'; });
   meta.sections.push(push(['날짜별 값 (그래프 자료)']));
   var hdr = ['날짜'].concat(numeric.map(function (x) { return x.name; })).concat(['점검자']);
   meta.daily.header = push(hdr);
@@ -1944,7 +2041,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText, actions) {
   meta.daily.first = rows.length;
   dates.forEach(function (d) {
     var r = push([d].concat(numeric.map(function (x) { var n = dc_num(x.it.values[d]); return n === null ? '' : n; })).concat([String(data.inspector[d] || '')]));
-    numeric.forEach(function (x, i) { if (dc_isBad(x.k, x.it.values[d])) meta.bad.push([r, i + 1]); });
+    numeric.forEach(function (x, i) { if (dc_isBadAt(x.k, x.it.values, d, x.it.values[d])) meta.bad.push([r, i + 1]); });
   });
   meta.daily.count = dates.length;
   meta.daily.cols = numeric.map(function (x, i) { return { col: i + 1, label: x.name, crit: x.k.crit }; });

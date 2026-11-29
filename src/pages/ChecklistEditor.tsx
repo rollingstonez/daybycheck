@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { db } from '../db';
 import { go } from '../App';
-import { ITEM_TYPE_LABEL, type CheckItem, type Checklist, type ItemType } from '../types';
+import { EDITOR_TYPES, ITEM_TYPE_LABEL, type CheckItem, type Checklist, type ItemType } from '../types';
 import { criteriaText, uid } from '../util';
 import { describeItem } from '../sheet/parse';
 
@@ -81,7 +81,7 @@ export default function ChecklistEditor({ id }: { id: string }) {
             <label>
               입력 방식
               <select value={it.type} onChange={(e) => setItem(idx, defaultsFor(e.target.value as ItemType))}>
-                {(Object.keys(ITEM_TYPE_LABEL) as ItemType[]).map((t) => (
+                {EDITOR_TYPES.map((t) => (
                   <option key={t} value={t}>{ITEM_TYPE_LABEL[t]}</option>
                 ))}
               </select>

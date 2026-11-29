@@ -1,4 +1,4 @@
-import type { CheckItem, ItemValue } from './types';
+import { NA_OPTIONS, type CheckItem, type ItemValue } from './types';
 
 export const uid = () =>
   (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36));
@@ -22,22 +22,50 @@ export const prettyDate = (s: string) => {
   return `${m}월 ${d}일 (${w})`;
 };
 
-/** 입력값이 기준을 벗어났는지 */
-export function isAbnormal(item: CheckItem, v: ItemValue | undefined): boolean {
+/** 판정에 필요한 주변 정보: 누적(계량기)은 지난 값, 기한은 점검 날짜 */
+export interface JudgeCtx {
+  /** 이 날짜 바로 전에 기록된 값 (누적 항목) */
+  prev?: number;
+  /** 점검 날짜 yyyy-MM-dd (기한 항목) */
+  date?: string;
+}
+
+/** 누적(계량기) 항목의 사용량 = 이번 값 − 지난 값 */
+export function usageOf(item: CheckItem, v: ItemValue | undefined, ctx?: JudgeCtx): number | undefined {
+  if (!item.cumulative || ctx?.prev === undefined) return undefined;
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return isNaN(n) ? undefined : Math.round((n - ctx.prev) * 100) / 100;
+}
+
+const outOfRange = (item: CheckItem, n: number) => (item.min !== undefined && n < item.min) || (item.max !== undefined && n > item.max);
+
+/** 입력값이 기준을 벗어났는지 (시트 스크립트 Code.gs 의 dc_isBadAt 과 같은 규칙) */
+export function isAbnormal(item: CheckItem, v: ItemValue | undefined, ctx?: JudgeCtx): boolean {
   if (v === null || v === undefined || v === '') return false;
   switch (item.type) {
     case 'yesno':
       return v !== (item.okAnswer ?? 'yes');
-    case 'number': {
+    case 'number':
+    case 'scale': {
+      if (item.cumulative) {
+        const u = usageOf(item, v, ctx);
+        return u !== undefined && outOfRange(item, u);
+      }
       if (typeof v === 'string') v = parseFloat(v);
       if (typeof v !== 'number' || isNaN(v)) return false;
-      if (item.min !== undefined && v < item.min) return true;
-      if (item.max !== undefined && v > item.max) return true;
-      return false;
+      return outOfRange(item, v);
     }
     case 'choice': {
       const sv = String(v).toLowerCase();
       return (item.badOptions ?? []).some((b) => b.toLowerCase() === sv);
+    }
+    case 'multi':
+      return String(v).trim() !== '' && !NA_OPTIONS.includes(String(v).trim().toLowerCase());
+    case 'date': {
+      if (item.dueDays === undefined || !ctx?.date) return false;
+      const exp = Date.parse(String(v).slice(0, 10) + 'T00:00:00');
+      const at = Date.parse(ctx.date + 'T00:00:00');
+      return !isNaN(exp) && !isNaN(at) && exp <= at + item.dueDays * 86400000;
     }
     default:
       return false;
@@ -64,15 +92,25 @@ export function numbered(item: CheckItem, list: CheckItem[]): string {
 }
 
 export function criteriaText(item: CheckItem): string {
+  const u = item.unit ?? '';
+  const range = () =>
+    item.min !== undefined && item.max !== undefined ? `${item.min}~${item.max}${u}`
+    : item.min !== undefined ? `${item.min}${u} 이상`
+    : item.max !== undefined ? `${item.max}${u} 이하` : '';
   if (item.type === 'yesno') return `정상: ${(item.okAnswer ?? 'yes') === 'yes' ? '예' : '아니오'}`;
   if (item.type === 'number') {
-    const u = item.unit ?? '';
-    if (item.min !== undefined && item.max !== undefined) return `기준 ${item.min}~${item.max}${u}`;
-    if (item.min !== undefined) return `기준 ${item.min}${u} 이상`;
-    if (item.max !== undefined) return `기준 ${item.max}${u} 이하`;
+    if (item.cumulative) return range() ? `누적 · 사용량 기준 ${range()}` : '누적 (사용량 자동 계산)';
+    if (range()) return `기준 ${range()}`;
+    return item.integer ? '수량' : '';
   }
+  if (item.type === 'scale') {
+    const r = item.min !== undefined && item.max !== undefined ? `${item.min}~${item.max}점` : item.min !== undefined ? `${item.min}점 이상` : item.max !== undefined ? `${item.max}점 이하` : '';
+    return `${item.scaleFrom}~${item.scaleTo}점${r ? ` · 기준 ${r}` : ''}`;
+  }
+  if (item.type === 'date') return item.dueDays !== undefined ? (item.dueDays ? `기한 · ${item.dueDays}일 전부터 경고` : '기한 · 지나면 경고') : '날짜';
+  if (item.type === 'multi') return '해당하는 것을 모두 고르세요';
   if (item.type === 'choice' && item.badOptions?.length) {
-    const ok = (item.options ?? []).filter((o) => !item.badOptions!.includes(o));
+    const ok = (item.options ?? []).filter((o) => !item.badOptions!.includes(o) && !NA_OPTIONS.includes(o.toLowerCase()));
     return ok.length ? `정상: ${ok.join('/')}` : '';
   }
   return '';
@@ -82,6 +120,8 @@ export function formatValue(item: CheckItem, v: ItemValue | undefined): string {
   if (v === null || v === undefined || v === '') return '';
   if (item.type === 'yesno') return v === 'yes' ? '예' : '아니오';
   if (item.type === 'number') return `${v}${item.unit ?? ''}`;
+  if (item.type === 'scale') return `${v}점`;
+  if (item.type === 'date') return String(v).slice(0, 10);
   if (item.type === 'photo') return Array.isArray(v) ? `사진 ${v.length}장` : '';
   return String(v);
 }

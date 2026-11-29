@@ -1,6 +1,6 @@
 // 데이터 구조는 구글 시트 한 칸·한 줄에 그대로 옮겨 쓸 수 있도록 단순하게 유지한다.
 
-export type ItemType = 'yesno' | 'number' | 'choice' | 'memo' | 'photo';
+export type ItemType = 'yesno' | 'number' | 'choice' | 'memo' | 'photo' | 'multi' | 'scale' | 'date';
 
 export const ITEM_TYPE_LABEL: Record<ItemType, string> = {
   yesno: '예 / 아니오',
@@ -8,7 +8,16 @@ export const ITEM_TYPE_LABEL: Record<ItemType, string> = {
   choice: '선택지',
   memo: '메모',
   photo: '사진',
+  multi: '여러 개 고르기',
+  scale: '점수',
+  date: '날짜',
 };
+
+/** 앱에서 직접 만드는 점검표에서 고를 수 있는 입력 방식 (나머지는 시트 «기준» 칸으로) */
+export const EDITOR_TYPES: ItemType[] = ['yesno', 'number', 'choice', 'memo', 'photo'];
+
+/** 고를 수 있지만 «이상»으로 세지 않는 답 */
+export const NA_OPTIONS = ['해당없음', '해당 없음', '미해당', 'n/a', 'na', '없음', '이상 없음', '이상없음'];
 
 export interface CheckItem {
   id: string;
@@ -27,6 +36,15 @@ export interface CheckItem {
   options?: string[];
   /** choice: 이상으로 보는 선택지 */
   badOptions?: string[];
+  /** scale: 점수 범위 (예: 1~5점) — 기준은 min/max */
+  scaleFrom?: number;
+  scaleTo?: number;
+  /** number: 계량기처럼 누적되는 값. 지난 값과의 차이(사용량)로 판정 */
+  cumulative?: boolean;
+  /** number: 개·EA·건 같은 정수 수량 */
+  integer?: boolean;
+  /** date: 기한 (이 날수 안에 다가오거나 지나면 이상). 없으면 판정하지 않는 날짜 */
+  dueDays?: number;
   /** 사진 버튼 표시 */
   photo?: boolean;
   /** 일련번호 (시트의 «번호» 칸, 예: 01). 앱 전용 점검표는 비어 있고 화면에서는 순서대로 01, 02 … */
