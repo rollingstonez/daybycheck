@@ -35,7 +35,7 @@ var BAD_COLOR = '#f4c7c3';     // 기준을 벗어나 조치가 필요한 칸 (�
 var BAD_FONT = '#b3261e';
 var DONE_COLOR = '#d9ead3';    // 조치를 마친 칸 (연한 초록)
 var ACTION_TAB = '_조치기록';   // 기준 벗어남 한 건 = 한 줄 (조치 필요 → 조치 완료)
-var ACTION_HEADER = ['상태', '날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 내용', '조치자', '조치 시각', '점검자', '발견 시각'];
+var ACTION_HEADER = ['확인', '상태', '날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 내용', '조치 후 값', '조치자', '조치 시각', '점검자', '발견 시각'];
 var ST_OPEN = '조치 필요';
 var ST_DONE = '조치 완료';
 var ST_CLEARED = '해소(정정)';
@@ -277,7 +277,7 @@ function correct_(b) {
         var f = ash ? findAction_(ash, b.tab, b.date, b.label) : { row: -1, status: '' };
         if (dc_isBad(k, b.value)) {
           var st = recordBad_({ tab: b.tab, date: b.date, no: it.no, label: dc_str(b.label), value: b.value, crit: k.crit, by: b.inspector || '', inspector: b.inspector || '', stamp: stamp });
-          if (f.row >= 0) ash.getRange(f.row, 6).setNumberFormat('@').setValue(String(b.value));
+          if (f.row >= 0) ash.getRange(f.row, actionCols_(ash)['값']).setNumberFormat('@').setValue(String(b.value));
           paintValue_(cell, st, hasPhoto);
         } else {
           if (f.row >= 0 && f.status === ST_OPEN) paintStatus_(ash, f.row, ST_CLEARED);
@@ -473,7 +473,10 @@ function groupBlock_(sh, c1, n) {
 
 /* ───────────── 기준 벗어남 · 조치 기록 ───────────── */
 
-/** _조치기록 탭 (보이는 탭, 없으면 만든다) */
+/**
+ * _조치기록 탭 (보이는 탭, 없으면 만든다). 칸은 제목으로 찾는다.
+ * 예전 모양이면 빠진 칸(맨 앞 «확인» 체크박스, «조치 후 값» 등)을 채워 넣는다.
+ */
 function actionSheet_() {
   var ss = SpreadsheetApp.getActive();
   var sh = ss.getSheetByName(ACTION_TAB);
@@ -482,34 +485,66 @@ function actionSheet_() {
     sh.getRange(1, 1, 1, ACTION_HEADER.length).setValues([ACTION_HEADER]).setFontWeight('bold').setBackground('#f1f3f4');
     sh.setFrozenRows(1);
     sh.setTabColor('#d93025');
-    sh.setColumnWidth(8, 200);
-    sh.setColumnWidth(9, 240);
+    sh.setColumnWidth(1, 48);
+    return sh;
   }
+  var head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(dc_str);
+  if (head.indexOf('확인') < 0) {
+    sh.insertColumnBefore(1);
+    sh.getRange(1, 1).setValue('확인').setFontWeight('bold').setBackground('#f1f3f4');
+    sh.setColumnWidth(1, 48);
+    var n = sh.getLastRow();
+    if (n > 1) {
+      var st = sh.getRange(2, 2, n - 1, 1).getValues();
+      var box = sh.getRange(2, 1, n - 1, 1);
+      box.insertCheckboxes();
+      box.setValues(st.map(function (r) { return [dc_str(r[0]) === ST_DONE]; }));
+    }
+    head = ['확인'].concat(head);
+  }
+  ACTION_HEADER.forEach(function (name) {
+    if (head.indexOf(name) >= 0) return;
+    var c = head.length + 1;
+    sh.getRange(1, c).setValue(name).setFontWeight('bold').setBackground('#f1f3f4');
+    head.push(name);
+  });
   return sh;
+}
+
+/** _조치기록 칸 이름 → 열 번호 (1부터) */
+function actionCols_(sh) {
+  var head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0];
+  var cols = {};
+  head.forEach(function (h, i) { var k = dc_str(h); if (k && !cols[k]) cols[k] = i + 1; });
+  return cols;
 }
 
 function readActions_(ss) {
   var sh = ss.getSheetByName(ACTION_TAB);
   if (!sh || sh.getLastRow() < 2) return [];
-  return dc_groupActions(sh.getRange(2, 1, sh.getLastRow() - 1, ACTION_HEADER.length).getValues());
+  return dc_groupActions(sh.getRange(1, 1, sh.getLastRow(), Math.max(1, sh.getLastColumn())).getValues());
 }
 
 /** 그 칸의 조치 기록 행 (시트 행 번호, 없으면 -1) 과 상태 */
 function findAction_(sh, tab, date, label) {
   var n = sh.getLastRow();
   if (n < 2) return { row: -1, status: '' };
-  var rows = sh.getRange(2, 1, n - 1, 5).getValues();
+  var c = actionCols_(sh);
+  var rows = sh.getRange(2, 1, n - 1, Math.max(1, sh.getLastColumn())).getValues();
   for (var i = rows.length - 1; i >= 0; i--) {
-    if (dc_str(rows[i][2]) === tab && dc_str(rows[i][1]) === date && dc_str(rows[i][4]) === dc_str(label)) return { row: i + 2, status: dc_str(rows[i][0]) };
+    var r = rows[i];
+    if (dc_str(r[c['점검표'] - 1]) === tab && dc_dateStr(r[c['날짜'] - 1]) === date && dc_str(r[c['항목'] - 1]) === dc_str(label)) return { row: i + 2, status: dc_str(r[c['상태'] - 1]) };
   }
   return { row: -1, status: '' };
 }
 
-/** 상태 칸 색: 조치 필요 = 빨강, 완료 = 초록 */
+/** 상태 칸 색과 «확인» 체크: 조치 필요 = 빨강·체크 없음, 조치 완료 = 초록·체크 */
 function paintStatus_(sh, row, status) {
-  sh.getRange(row, 1).setValue(status).setFontWeight('bold')
+  var c = actionCols_(sh);
+  sh.getRange(row, c['상태']).setValue(status).setFontWeight('bold')
     .setBackground(status === ST_OPEN ? BAD_COLOR : status === ST_DONE ? DONE_COLOR : null)
     .setFontColor(status === ST_OPEN ? BAD_FONT : null);
+  if (c['확인']) sh.getRange(row, c['확인']).setValue(status === ST_DONE);
 }
 
 /** 입력값 칸 색: bad = 조치 필요(빨강), done = 조치 완료(초록), 그 밖에는 사진이 있으면 주황 */
@@ -525,21 +560,111 @@ function paintValue_(cell, state, hasPhoto) {
  */
 function recordBad_(info) {
   var sh = actionSheet_();
+  var c = actionCols_(sh);
   var f = findAction_(sh, info.tab, info.date, info.label);
   var action = dc_str(info.action);
+  var setText = function (row, name, v) { if (c[name]) sh.getRange(row, c[name]).setNumberFormat('@').setValue(String(v === null || v === undefined ? '' : v)); };
   if (f.row < 0) {
     var st = action ? ST_DONE : ST_OPEN;
-    appendRows_(sh, [[st, info.date, info.tab, info.no || '', info.label, String(info.value), info.crit || '', info.remark || '', action, action ? info.by || '' : '', action ? info.stamp : '', info.inspector || '', info.stamp]]);
-    paintStatus_(sh, sh.getLastRow(), st);
+    var row = Math.max(2, sh.getLastRow() + 1);
+    var box = sh.getRange(row, c['확인']);
+    box.insertCheckboxes();
+    setText(row, '날짜', info.date);
+    setText(row, '점검표', info.tab);
+    setText(row, '번호', info.no || '');
+    setText(row, '항목', info.label);
+    setText(row, '값', info.value);
+    setText(row, '기준', info.crit || '');
+    setText(row, '특이사항', info.remark || '');
+    setText(row, '조치 내용', action);
+    setText(row, '조치자', action ? info.by || '' : '');
+    setText(row, '조치 시각', action ? info.stamp : '');
+    setText(row, '점검자', info.inspector || '');
+    setText(row, '발견 시각', info.stamp);
+    paintStatus_(sh, row, st);
     return action ? 'done' : 'bad';
   }
-  if (info.remark) sh.getRange(f.row, 8).setValue(info.remark);
+  if (info.remark) setText(f.row, '특이사항', info.remark);
   if (action) {
-    sh.getRange(f.row, 9, 1, 3).setNumberFormat('@').setValues([[action, info.by || '', info.stamp]]);
+    setText(f.row, '조치 내용', action);
+    setText(f.row, '조치자', info.by || '');
+    setText(f.row, '조치 시각', info.stamp);
     paintStatus_(sh, f.row, ST_DONE);
     return 'done';
   }
   return f.status === ST_DONE ? 'done' : 'bad';
+}
+
+/** 점검표 탭의 그 칸을 조치 상태에 맞게 칠하고 메모를 고친다 */
+function paintMain_(tab, date, label, state, actionLine) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(tab);
+  if (!sh) return;
+  var rs = readSheet_(sh, Number(String(date).slice(0, 4)));
+  var blk = dc_block(rs.L, date);
+  var r = dc_findRow(dc_labels(rs.grid, rs.L), label, rs.L.hr + 1);
+  if (!blk || r < 0) return;
+  var it = null;
+  rs.data.items.forEach(function (x) { if (x.label === dc_str(label)) it = x; });
+  var crit = it ? dc_itemKind(it).crit : '';
+  var cell = sh.getRange(r + 1, blk.v + 1);
+  var photoCount = blk.ph >= 0 ? Number(rs.grid[r][blk.ph]) || 0 : 0;
+  paintValue_(cell, state, photoCount > 0);
+  if (blk.rm < 0) return;
+  var remark = dc_str(rs.grid[r][blk.rm]);
+  var old = String(cell.getNote() || '');
+  if (state === 'bad') old = old.split('\n').filter(function (l) { return l.charAt(0) !== '✔'; }).join('\n'); // 확인을 풀면 조치 표시도 지운다
+  cell.setNote(dc_cellNote(remark, photoCount, old, crit || true, actionLine || ''));
+}
+
+/**
+ * «_조치기록»의 «확인» 체크박스: 시트에서 조치 내용을 적고 체크하면 «조치 완료», 점검표 칸이 초록으로.
+ * 체크를 풀면 다시 «조치 필요»(빨강). 조치 내용이 비어 있으면 체크를 되돌린다.
+ */
+function confirmAction_(sh, row, on) {
+  var c = actionCols_(sh);
+  var get = function (name) { return c[name] ? dc_str(sh.getRange(row, c[name]).getValue()) : ''; };
+  var tab = get('점검표'), date = c['날짜'] ? dc_dateStr(sh.getRange(row, c['날짜']).getValue()) : '', label = get('항목');
+  if (!tab || !date || !label) return;
+  var ss = SpreadsheetApp.getActive();
+  if (on) {
+    var text = get('조치 내용');
+    if (!text) {
+      sh.getRange(row, c['확인']).setValue(false);
+      ss.toast('«조치 내용»을 먼저 적고 체크하세요.', 'DayByCheck', 5);
+      return;
+    }
+    var stamp = stamp_();
+    if (!get('조치 시각') && c['조치 시각']) sh.getRange(row, c['조치 시각']).setNumberFormat('@').setValue(stamp);
+    var by = get('조치자'), at = get('조치 시각') || stamp, after = get('조치 후 값');
+    paintStatus_(sh, row, ST_DONE);
+    paintMain_(tab, date, label, 'done', '조치: ' + text + (after ? ' (조치 후 ' + after + ')' : '') + ' · ' + (by ? by + ' ' : '') + at);
+    appendRows_(hiddenSheet_(LOG_TAB, LOG_HEADER), [[stamp, '조치 확인', tab, date, label, text, '', '', by]]);
+    ss.toast(label + ' 조치를 확인했습니다. 점검표 칸이 초록으로 바뀌었습니다.', 'DayByCheck', 4);
+  } else {
+    paintStatus_(sh, row, ST_OPEN);
+    paintMain_(tab, date, label, 'bad', '');
+    appendRows_(hiddenSheet_(LOG_TAB, LOG_HEADER), [[stamp_(), '조치 확인 취소', tab, date, label, '', '', '', '']]);
+  }
+}
+
+/** 시트에서 직접 고칠 때 (단순 트리거): «_조치기록»의 «확인» 체크박스만 처리한다 */
+function onEdit(e) {
+  try {
+    if (!e || !e.range) return;
+    var sh = e.range.getSheet();
+    if (sh.getName() !== ACTION_TAB || e.range.getRow() < 2 || e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
+    var c = actionCols_(sh);
+    if (e.range.getColumn() !== c['확인']) return;
+    var lock = LockService.getDocumentLock();
+    lock.waitLock(20000);
+    try {
+      confirmAction_(sh, e.range.getRow(), e.range.getValue() === true);
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    SpreadsheetApp.getActive().toast(String((err && err.message) || err), 'DayByCheck 오류', 6);
+  }
 }
 
 /**
@@ -849,6 +974,12 @@ function dc_normDate(v, fmt, year) {
 
 function dc_str(v) { return String(v === null || v === undefined ? '' : v).trim(); }
 
+/** 날짜 칸 값 → «yyyy-MM-dd» (시트가 날짜로 바꿔 둔 값도, 글자도) */
+function dc_dateStr(v) {
+  if (dc_isDate(v)) return v.getFullYear() + '-' + dc_pad(v.getMonth() + 1) + '-' + dc_pad(v.getDate());
+  return dc_normDate(v, function (d) { return dc_dateStr(d); }, new Date().getFullYear()) || dc_str(v);
+}
+
 /** 제목 칸 비교용: 띄어쓰기를 뺀 글자 */
 function dc_h(v) { return dc_str(v).replace(/\s+/g, ''); }
 
@@ -1049,12 +1180,16 @@ function dc_cellNote(remark, photoCount, old, bad, action) {
   return lines.concat(keep).join('\n');
 }
 
-/** _조치기록 탭 행 → [{ status, date, tab, no, label, value, crit, remark, action, by, at }] */
-function dc_groupActions(rows) {
-  return rows
-    .filter(function (r) { return dc_str(r[2]) !== '' && dc_str(r[4]) !== ''; })
+/** _조치기록 탭 (1행 제목 + 기록) → [{ status, date, tab, no, label, value, crit, remark, action, after, by, at }] (칸은 제목으로 찾는다) */
+function dc_groupActions(all) {
+  var head = (all[0] || []).map(dc_str);
+  var col = function (n) { return head.indexOf(n); };
+  var pick = function (r, n) { var i = col(n); return i >= 0 ? dc_str(r[i]) : ''; };
+  return all.slice(1)
+    .filter(function (r) { return pick(r, '점검표') !== '' && pick(r, '항목') !== ''; })
     .map(function (r) {
-      return { status: dc_str(r[0]), date: dc_str(r[1]), tab: dc_str(r[2]), no: dc_str(r[3]), label: dc_str(r[4]), value: dc_str(r[5]), crit: dc_str(r[6]), remark: dc_str(r[7]), action: dc_str(r[8]), by: dc_str(r[9]), at: dc_str(r[10]) };
+      var di = col('날짜');
+      return { status: pick(r, '상태'), date: di >= 0 ? dc_dateStr(r[di]) : '', tab: pick(r, '점검표'), no: pick(r, '번호'), label: pick(r, '항목'), value: pick(r, '값'), crit: pick(r, '기준'), remark: pick(r, '특이사항'), action: pick(r, '조치 내용'), after: pick(r, '조치 후 값'), by: pick(r, '조치자'), at: pick(r, '조치 시각') };
     });
 }
 

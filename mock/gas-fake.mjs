@@ -89,6 +89,7 @@ class Sheet {
   }
   insertColumnsAfter(c, n) { this.shiftCols(c + 1, n); return this; }
   insertColumnAfter(c) { return this.insertColumnsAfter(c, 1); }
+  insertColumnBefore(c) { this.shiftCols(c, 1); return this; }
   deleteColumns(c, n) {
     for (const arr of [this.v, this.n, this.l, this.bg, this.f, this.fc]) arr.forEach((row) => row && row.splice(c - 1, n));
     this.depth.splice(c, n);
@@ -166,6 +167,8 @@ function rangeOf(sh, r, c, nr, nc) {
       return rich(v === undefined || v === null ? '' : String(v), sh.cell(sh.l, r + i, c + j));
     })),
     getNote: () => sh.cell(sh.n, r, c) ?? '',
+    getValue: () => sh.cell(sh.v, r, c) ?? '',
+    getSheet: () => sh,
     setValue(x) {
       if (x && x.__image) { sh.put(sh.v, r, c, '[사진]'); return proxy; }
       each((rr, cc) => { sh.put(sh.v, rr, cc, coerce(x, sh.cell(sh.f, rr, cc))); sh.put(sh.l, rr, cc, undefined); });
@@ -209,6 +212,7 @@ class Spreadsheet {
     return s;
   }
   deleteSheet(s) { this.list = this.list.filter((x) => x !== s); }
+  toast() {}
   setActiveSheet(s) { this.active = s; return s; }
   moveActiveSheet(pos) {
     if (!this.active) return;
