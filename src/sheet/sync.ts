@@ -295,9 +295,12 @@ async function applyRead(effective: SheetTab[], all: SheetTab[], corrections: Sh
   const now = Date.now();
   const keepIds = new Set<string>();
   const loadedNames = new Set(effective.filter((t) => t.items.length).map((t) => t.tab));
+  // 화면·기록은 승인된 모양(effective)으로 만든다. 승인 전에 시트에 더한 항목은 승인할 때까지 보이지 않는다
+  const effMap = new Map(effective.map((t) => [t.tab, t]));
   const groups = new Map<string, SheetTab[]>();
-  for (const t of all) {
-    if (!(loadedNames.has(t.tab) || t.lite)) continue; // 승인 전인 새 탭은 아직 점검표로 쓰지 않음
+  for (const t0 of all) {
+    if (!(loadedNames.has(t0.tab) || t0.lite)) continue; // 승인 전인 새 탭은 아직 점검표로 쓰지 않음
+    const t = effMap.get(t0.tab) ?? t0;
     const name = seriesOf(t.tab);
     groups.set(name, [...(groups.get(name) ?? []), t]);
   }
