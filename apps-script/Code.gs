@@ -521,7 +521,9 @@ function actionCols_(sh) {
 
 function readActions_(ss) {
   var sh = ss.getSheetByName(ACTION_TAB);
-  if (!sh || sh.getLastRow() < 2) return [];
+  if (!sh) return [];
+  sh = actionSheet_(); // 예전 모양이면 «확인» 체크박스 등 빠진 칸을 채운다
+  if (sh.getLastRow() < 2) return [];
   return dc_groupActions(sh.getRange(1, 1, sh.getLastRow(), Math.max(1, sh.getLastColumn())).getValues());
 }
 
