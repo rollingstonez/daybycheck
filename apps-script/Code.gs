@@ -27,7 +27,7 @@ var CORR_HEADER = ['시각', '탭', '날짜', '항목', '이전값', '정정값'
 var PROTECT_DESC = 'DayByCheck 기록 보호';
 var PROTECT_STRICT = 'DayByCheck 기록 잠금 (주인만 수정)'; // 주인 외에는 고칠 수 없는 잠금 (주인에게는 PROTECT_DESC 경고창)
 var ACTION_LOCKED = ['날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 시각', '점검자', '발견 시각']; // _조치기록 에서 고칠 수 없는 칸
-var PROTECT_VERSION = '2'; // 잠금 방식이 바뀌면 올린다 (한 번 모든 탭에 다시 건다) // 스크립트가 거는 시트 보호의 이름 (이 이름으로 보호를 찾으므로 연결 후에는 바꾸지 마세요)
+var PROTECT_VERSION = '3'; // 잠금 방식이 바뀌면 올린다 (한 번 모든 탭에 다시 건다) // 스크립트가 거는 시트 보호의 이름 (이 이름으로 보호를 찾으므로 연결 후에는 바꾸지 마세요)
 var PHOTO_FOLDER = 'DayByCheck 사진'; // 드라이브 사진 폴더 (사진 폴더 / 탭 / 날짜 항목)
 var SPECIAL_INSPECTOR = '점검자';
 var SPECIAL_TIME = '점검시각';
@@ -37,6 +37,7 @@ var PHOTO_COLOR = '#fce8b2';   // 사진이 있는 칸 배경 (연한 주황)
 var BAD_COLOR = '#f4c7c3';     // 기준을 벗어나 조치가 필요한 칸 (빨강)
 var BAD_FONT = '#b3261e';
 var DONE_COLOR = '#d9ead3';    // 조치를 마친 칸 (연한 초록)
+var LOCKED_COLOR = '#fff4c2';  // 잠긴 칸 (연한 노랑 — 입력하지 마세요). 적어야 하는 칸은 흰색
 var ACTION_TAB = '_조치기록';   // 기준 벗어남 한 건 = 한 줄 (조치 필요 → 조치 완료)
 var ACTION_HEADER = ['상태', '날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 내용', '조치 후 값', '조치자', '조치 시각', '점검자', '발견 시각'];
 var ST_OPEN = '조치 필요';
@@ -830,7 +831,10 @@ function guardActionSheet_(sh) {
     if (locked && start < 0) start = c;
     if (!locked && start >= 0) { runs.push([start, c - start]); start = -1; }
   }
-  runs.forEach(function (r) { guardRange_(sh, 2, r[0] + 1, rows, r[1], ' · 조치기록 ' + head[r[0]]); });
+  runs.forEach(function (r) {
+    guardRange_(sh, 2, r[0] + 1, rows, r[1], ' · 조치기록 ' + head[r[0]]);
+    sh.getRange(2, r[0] + 1, rows, r[1]).setBackground(LOCKED_COLOR); // 노랑 = 입력하지 않는 칸
+  });
 }
 
 /** «상태» 칸: 선택 목록 (조치 필요 / 조치 완료). 고르면 점검표 칸 색이 바뀐다 */
