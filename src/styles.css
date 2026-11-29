@@ -329,3 +329,10 @@ h3.sec .link { font: inherit; color: inherit; padding: 0; }
 .sync-box { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
 .sync-box .small { color: var(--muted); }
 .sync-box.err .small { color: var(--bad); font-weight: 700; }
+.ri-act { border-color: var(--bad); }
+.ri-action { display: block; width: 100%; text-align: left; border: 0; border-radius: 8px; padding: 8px 10px; font-size: 14px; font-weight: 700; }
+.ri-action.open { background: var(--bad-soft); color: var(--bad); cursor: pointer; }
+.ri-action.done { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.action-card { display: flex; flex-direction: column; gap: 8px; border-left: 4px solid var(--bad); }
+.action-title { font-size: 18px; font-weight: 700; }
+.action-card textarea { width: 100%; }

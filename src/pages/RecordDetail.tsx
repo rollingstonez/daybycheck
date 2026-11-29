@@ -43,6 +43,11 @@ export default function RecordDetail({ id }: { id: string }) {
                 {bad && ' ⚠'}
               </div>
               {r.photoNotes?.[item.id] && <div className="small kv-corr">💬 {r.photoNotes[item.id]}</div>}
+              {r.actionInfo?.[item.id] && (
+                <div className={'small kv-corr ' + (r.actionInfo[item.id].status === '조치 필요' ? 'bad-text' : '')}>
+                  {r.actionInfo[item.id].status === '조치 필요' ? '⚠ 조치 필요' : r.actionInfo[item.id].text ? `✔ 조치: ${r.actionInfo[item.id].text} · ${r.actionInfo[item.id].by} ${r.actionInfo[item.id].at}` : r.actionInfo[item.id].status}
+                </div>
+              )}
               {(r.corrections ?? []).filter((c) => c.itemId === item.id).map((c, i) => (
                 <div key={i} className="ri-corr kv-corr">
                   ✎ 정정 {formatValue(item, c.from) || '—'} → <b>{formatValue(item, c.to)}</b> · 사유: {c.reason} · {c.by} · {c.at}

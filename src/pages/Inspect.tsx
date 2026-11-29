@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { go } from '../App';
-import type { CheckItem, Correction, InspectionRecord, ItemValue } from '../types';
+import { ACTION_DONE, ACTION_OPEN, type ActionInfo, type CheckItem, type Correction, type InspectionRecord, type ItemValue } from '../types';
 import { compressImage, criteriaText, formatValue, hhmm, isAbnormal, itemNo, numbered, stampNow, today, uid } from '../util';
 import PhotoThumb from '../components/PhotoThumb';
 import { getConfig, sheetRecordId, syncNow, useSyncState } from '../sheet/sync';
@@ -27,6 +27,8 @@ export default function Inspect({ checklistId, recordId }: Props) {
   const [values, setValues] = useState<Record<string, ItemValue>>({});
   const [photos, setPhotos] = useState<Photos>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
+  // 기준을 벗어난 항목에 바로 한 조치
+  const [acts, setActs] = useState<Record<string, string>>({});
   const [inspector, setInspector] = useState(() => localStorage.getItem(INSPECTOR_KEY) ?? '');
   const [date, setDate] = useState(today());
   const [missing, setMissing] = useState<string[]>([]);
@@ -59,6 +61,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
       for (const [k, ids] of Object.entries(rec?.photos ?? {})) merged[k] = [...new Set([...(ids as string[]), ...(merged[k] ?? [])])];
       setPhotos(merged);
       setNotes({ ...(rec?.photoNotes ?? {}), ...(d?.notes ?? {}) });
+      setActs({ ...(rec?.actions ?? {}), ...(d?.acts ?? {}) });
       setDate(rec ? rec.date : d?.date ?? today());
       if (rec?.inspector && !localStorage.getItem(INSPECTOR_KEY)) setInspector(rec.inspector);
       loaded.current = true;
@@ -67,8 +70,8 @@ export default function Inspect({ checklistId, recordId }: Props) {
 
   // 입력 도중 앱이 꺼져도 이어서 쓸 수 있도록 임시 저장
   useEffect(() => {
-    if (loaded.current) localStorage.setItem(draftKey, JSON.stringify({ values, photos, notes, date }));
-  }, [values, photos, notes, date, draftKey]);
+    if (loaded.current) localStorage.setItem(draftKey, JSON.stringify({ values, photos, notes, acts, date }));
+  }, [values, photos, notes, acts, date, draftKey]);
 
   if (checklist === undefined || existing === undefined) return null;
   if (checklist === null) return <div className="page">점검표를 찾을 수 없습니다.</div>;
@@ -169,6 +172,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
         values,
         photos: cleanPhotos,
         photoNotes: cleanNotes,
+        actions: Object.fromEntries(Object.entries(acts).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])),
         photoLinks: existing?.photoLinks,
         corrections: existing?.corrections,
         abnormal: abnormalNow.map((i) => i.id),
@@ -259,6 +263,9 @@ export default function Inspect({ checklistId, recordId }: Props) {
             onPhotos={(ids) => setItemPhotos(item.id, ids)}
             note={notes[item.id] ?? ''}
             onNote={(t) => setNotes((p) => ({ ...p, [item.id]: t }))}
+            act={acts[item.id] ?? ''}
+            onAct={(t) => setActs((p) => ({ ...p, [item.id]: t }))}
+            actionInfo={existing?.actionInfo?.[item.id]}
             missing={missing.includes(item.id)}
             recordId={tempId}
             no={itemNo(item, items)}
@@ -407,10 +414,15 @@ interface RowProps {
   onNote: (t: string) => void;
   /** 일련번호 (시트의 번호와 같음) */
   no: string;
+  /** 바로 한 조치 (기준을 벗어난 항목) */
+  act: string;
+  onAct: (t: string) => void;
+  /** 시트의 조치 상태 */
+  actionInfo?: ActionInfo;
 }
 
 /** 시트의 한 행 = 화면의 한 줄:  [유량]  (ml)  [ 150 ]  📷   (저장된 값은 🔒 + 정정) */
-function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, stamp, locked, lockedPhotos, onCorrect, corrections, links, note, onNote, no }: RowProps) {
+function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, stamp, locked, lockedPhotos, onCorrect, corrections, links, note, onNote, no, act, onAct, actionInfo }: RowProps) {
   const bad = isAbnormal(item, value);
   const crit = criteriaText(item);
   // 특이사항: 항목마다 한 줄. 평소엔 «+ 특이사항» 글자만, 사진을 찍었거나 기준을 벗어나면 바로 칸이 열린다
@@ -454,6 +466,20 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
           onChange={(e) => onNote(e.target.value)}
           placeholder={bad || photos.length > 0 ? '특이사항: 무엇이 이상한가요? (선택)' : '특이사항 (선택)'}
         />
+      )}
+      {bad && !actionInfo && (
+        <input
+          className="ri-in ri-memo ri-note ri-act"
+          value={act}
+          onChange={(e) => onAct(e.target.value)}
+          placeholder="조치 내용 (바로 조치했다면 · 비우면 «조치 필요»)"
+        />
+      )}
+      {actionInfo && actionInfo.status === ACTION_OPEN && (
+        <button className="ri-action open" onClick={() => go('actions')}>⚠ 조치 필요 · 조치 입력 ›</button>
+      )}
+      {actionInfo && actionInfo.status === ACTION_DONE && (
+        <div className="ri-action done">✔ 조치: {actionInfo.text} · {actionInfo.by} {actionInfo.at}</div>
       )}
       {corrections.map((c, i) => (
         <div key={i} className="ri-corr">

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { db } from '../db';
-import type { Checklist, Correction, InspectionRecord, ItemValue, SheetTabRef } from '../types';
+import type { ActionInfo, Checklist, Correction, InspectionRecord, ItemValue, SheetTabRef } from '../types';
 import { isAbnormal } from '../util';
 import { toCheckItem, type SheetTab } from './parse';
 import { resolve, type ApprovedTab, type TabChange } from './changes';
@@ -53,12 +53,23 @@ interface SheetCorrection {
   reason: string;
   by: string;
 }
+/** 시트 «_조치기록» 한 줄 */
+interface SheetAction {
+  status: string;
+  date: string;
+  tab: string;
+  label: string;
+  action: string;
+  by: string;
+  at: string;
+}
 interface ReadResult {
   name: string;
   tabs: SheetTab[];
   approved?: ApprovedTab[];
   pinRequired?: boolean;
   corrections?: SheetCorrection[];
+  actions?: SheetAction[];
 }
 let state: SyncState = { busy: false, lastSync: Number(localStorage.getItem(LAST_KEY)) || undefined, changes: [], pinRequired: false };
 const listeners = new Set<() => void>();
@@ -143,6 +154,7 @@ function recentFrom() {
 
 /** 오래된 탭을 나중에 불러올 때 쓰려고 가장 최근에 받은 정정 내역을 기억해 둔다 */
 let lastCorrections: SheetCorrection[] = [];
+let lastActions: SheetAction[] = [];
 export const sheetRecordId = (checklistId: string, date: string) => `${checklistId}|${date}`;
 
 /** 정정 내역의 값은 글자로 저장되어 있어, 숫자 항목이면 숫자로 되돌린다 */
@@ -155,6 +167,7 @@ const normalizeTab = (t: SheetTab): SheetTab => (t.lite ? { ...t, hasCriteria: f
 async function handleRead(r: ReadResult) {
   const tabs = r.tabs.map(normalizeTab);
   lastCorrections = r.corrections ?? [];
+  lastActions = r.actions ?? [];
   if (!r.approved) {
     // 승인 기능이 없는 예전 스크립트: 시트 그대로 반영
     await applyRead(tabs, tabs, r.corrections);
@@ -216,8 +229,11 @@ function recordsOfTab(
     const values: Record<string, ItemValue> = {};
     const photoLinks: Record<string, string[]> = {};
     const photoNotes: Record<string, string> = {};
+    const actionInfo: Record<string, ActionInfo> = {};
     let any = false;
     t.items.forEach((si, i) => {
+      const a = lastActions.find((x) => x.tab === t.tab && x.date === date && x.label === si.label.trim());
+      if (a) actionInfo[items[i].id] = { status: a.status, text: a.action, by: a.by, at: a.at };
       const v = si.values[date];
       if (v !== undefined && v !== '') {
         values[items[i].id] = v;
@@ -241,7 +257,8 @@ function recordsOfTab(
       tab: t.tab,
       date,
       inspector: String(t.inspector[date] ?? ''),
-      time: t.time[date] ? String(t.time[date]) : undefined,
+      // 점검시각 칸은 «2026-11-29 22:53» (입력 날짜+시각) 또는 예전 «22:53». 화면에는 시각만
+      time: t.time[date] ? String(t.time[date]).trim().slice(-5) : undefined,
       values,
       abnormal: items.filter((it) => isAbnormal(it, values[it.id])).map((it) => it.id),
       itemsSnapshot: items,
@@ -249,6 +266,7 @@ function recordsOfTab(
       photoLinks,
       photoNotes,
       corrections: corr.length ? corr : undefined,
+      actionInfo: Object.keys(actionInfo).length ? actionInfo : undefined,
       createdAt: p?.createdAt ?? now,
       updatedAt: now,
       synced: true,
@@ -391,6 +409,13 @@ async function thumbBase64(b: Blob): Promise<string | undefined> {
   }
 }
 
+/** 실제로 입력한 날짜·시각 «yyyy-MM-dd HH:mm» (시트의 점검시각 칸) */
+function inputAt(rec: InspectionRecord) {
+  const d = new Date(rec.createdAt);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${rec.time ?? `${p(d.getHours())}:${p(d.getMinutes())}`}`;
+}
+
 /** 이 날짜 기록이 들어갈 탭으로 보낸다. 새 달이라 탭이 없으면 지난달 탭을 복사해 새로 만든다 */
 async function pushRecord(cfg: SheetConfig, rec: InspectionRecord, target: { tab: string; createFrom?: string }) {
   const entries = [];
@@ -405,7 +430,7 @@ async function pushRecord(cfg: SheetConfig, rec: InspectionRecord, target: { tab
     }
     // 항목별 특이사항 → 시트의 그날 «특이사항» 칸 (예전 한 줄 양식이면 사진 메모의 설명)
     const note = rec.photoNotes?.[it.id] ?? '';
-    entries.push({ label: it.sheetLabel, value: v === undefined || v === null ? '' : v, photos, note });
+    entries.push({ label: it.sheetLabel, value: v === undefined || v === null ? '' : v, photos, note, action: rec.actions?.[it.id] ?? '' });
   }
   const r = await call<{ missing: string[]; photos: { id: string; url: string }[]; locked?: string[] }>(cfg, {
     action: 'submit',
@@ -414,6 +439,7 @@ async function pushRecord(cfg: SheetConfig, rec: InspectionRecord, target: { tab
     date: rec.date,
     inspector: rec.inspector,
     time: rec.time,
+    inputAt: inputAt(rec),
     entries,
   });
   for (const p of r.photos) await db.photos.update(p.id, { uploadedUrl: p.url });
@@ -430,6 +456,21 @@ export async function sheetCorrect(p: { tab: string; date: string; label: string
   const cfg = getConfig();
   if (!cfg) throw new Error('구글 시트가 연결되어 있지 않습니다');
   await call(cfg, { action: 'correct', ...p });
+}
+
+/**
+ * 조치 입력: 기준을 벗어난 칸에 조치 내용(+사진)을 남긴다.
+ * 시트의 그 칸이 초록으로 바뀌고 «_조치기록»이 «조치 완료»가 된다. 인터넷이 있어야 한다.
+ */
+export async function sheetAct(p: { tab: string; date: string; label: string; text: string; inspector: string; photos: Blob[] }) {
+  const cfg = getConfig();
+  if (!cfg) throw new Error('구글 시트가 연결되어 있지 않습니다');
+  if (!navigator.onLine) throw new Error('인터넷 연결이 필요합니다. 연결되면 다시 눌러 주세요.');
+  const photos = [];
+  for (const b of p.photos) photos.push({ id: Math.random().toString(36).slice(2, 10), data: await blobToBase64(b), thumb: await thumbBase64(b) });
+  await call(cfg, { action: 'act', tab: p.tab, date: p.date, label: p.label, text: p.text, inspector: p.inspector, photos, time: new Date().toTimeString().slice(0, 5) });
+  if (running) await running;
+  await syncNow();
 }
 
 /* ───── 동기화 (보내기 → 받기) ───── */

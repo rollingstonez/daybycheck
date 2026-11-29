@@ -103,6 +103,10 @@ export interface InspectionRecord {
   photoLinks?: Record<string, string[]>;
   /** 정정 내역 (원본 → 정정값, 사유) */
   corrections?: Correction[];
+  /** 점검하면서 바로 한 조치 (기준을 벗어난 항목별, 예: "오일 보충 130ml") */
+  actions?: Record<string, string>;
+  /** 시트 «_조치기록»에서 읽은 조치 상태 (기준을 벗어난 항목별) */
+  actionInfo?: Record<string, ActionInfo>;
   /** 구글 시트에 반영 여부 (시트 연결이 없는 점검표는 항상 false) */
   synced: boolean;
   /** 마지막 동기화 실패 사유 */
@@ -117,3 +121,14 @@ export interface Photo {
   /** 시트(드라이브)에 올라간 주소 */
   uploadedUrl?: string;
 }
+
+/** 기준을 벗어난 값의 조치 상태 (시트 «_조치기록» 한 줄) */
+export interface ActionInfo {
+  /** 조치 필요 | 조치 완료 | 해소(정정) */
+  status: string;
+  text: string;
+  by: string;
+  at: string;
+}
+export const ACTION_OPEN = '조치 필요';
+export const ACTION_DONE = '조치 완료';

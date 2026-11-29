@@ -139,9 +139,10 @@ function tableOf(sh) {
       const note = sh.cell(sh.n, r, c);
       const link = sh.cell(sh.l, r, c);
       const bg = sh.cell(sh.bg, r, c);
+      const fc = sh.cell(sh.fc, r, c);
       const cls = [sh.hiddenCols.has(c) ? 'h' : '', note ? 'n' : ''].filter(Boolean).join(' ');
       const body = link ? `<a href="${esc(link)}" target=_blank>${esc(v)}</a>` : esc(v);
-      out += `<td${span[`${r},${c}`] ? ` colspan=${span[`${r},${c}`]}` : ''}${cls ? ` class="${cls}"` : ''}${note ? ` title="${esc(note)}"` : ''}${bg ? ` style="background:${bg}"` : ''}>${body}</td>`;
+      out += `<td${span[`${r},${c}`] ? ` colspan=${span[`${r},${c}`]}` : ''}${cls ? ` class="${cls}"` : ''}${note ? ` title="${esc(note)}"` : ''}${bg || fc ? ` style="${bg ? 'background:' + bg + ';' : ''}${fc ? 'color:' + fc + ';font-weight:700' : ''}"` : ''}>${body}</td>`;
     }
     out += '</tr>';
   }

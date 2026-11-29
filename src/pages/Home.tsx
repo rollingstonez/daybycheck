@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
+import { ACTION_OPEN } from '../types';
 import { go } from '../App';
 import { prettyDate, today } from '../util';
 import { getConfig, syncNow, useSyncState } from '../sheet/sync';
@@ -12,6 +13,11 @@ export default function Home() {
   const unsent = useLiveQuery(() => db.records.filter((r) => !r.synced && r.checklistId.startsWith('sheet:')).count(), []);
   const sync = useSyncState();
   const cfg = getConfig();
+  // 기준을 벗어났는데 아직 조치하지 않은 칸
+  const openActions = useLiveQuery(
+    () => db.records.toArray().then((rs) => rs.reduce((n, r) => n + Object.values(r.actionInfo ?? {}).filter((a) => a.status === ACTION_OPEN).length, 0)),
+    [],
+  );
 
   if (!lists || !recs) return null;
   // 입력 화면: 시트가 연결되면 시트 점검표만 보인다 (설정·앱 전용 점검표는 «설정» 탭)
@@ -31,6 +37,16 @@ export default function Home() {
             <div className="muted small">아래 «설정» 탭에서 연결하면, 시트에 적은 점검항목이 여기에 나타납니다</div>
           </div>
           ›
+        </button>
+      )}
+
+      {!!openActions && (
+        <button className="card list-card alert" onClick={() => go('actions')}>
+          <div className="grow">
+            <div className="title">⚠ 조치가 필요한 항목 {openActions}건</div>
+            <div className="muted small">기준을 벗어난 값입니다. 눌러서 조치 내용을 입력하세요</div>
+          </div>
+          <span className="badge bad">조치 ›</span>
         </button>
       )}
 

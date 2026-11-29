@@ -42,6 +42,7 @@ class Sheet {
     this.n = []; // 메모
     this.l = []; // 링크
     this.bg = []; // 배경
+    this.fc = []; // 글자색
     this.f = []; // 숫자 형식
     this.merges = []; // [r, c, nr, nc] (1부터)
     this.depth = []; // 열 그룹 깊이 (열 번호 1부터)
@@ -80,7 +81,7 @@ class Sheet {
   }
   shiftCols(at, n) {
     // at(1부터) 열 앞에 n칸을 끼운다
-    for (const arr of [this.v, this.n, this.l, this.bg, this.f]) arr.forEach((row) => row && row.length >= at && row.splice(at - 1, 0, ...Array(n).fill(undefined)));
+    for (const arr of [this.v, this.n, this.l, this.bg, this.f, this.fc]) arr.forEach((row) => row && row.length >= at && row.splice(at - 1, 0, ...Array(n).fill(undefined)));
     this.depth.splice(at, 0, ...Array(n).fill(0));
     this.hiddenCols = new Set([...this.hiddenCols].map((c) => (c >= at ? c + n : c)));
     this.merges = this.merges.map(([r, c, nr, nc]) => (c >= at ? [r, c + n, nr, nc] : [r, c, nr, nc]));
@@ -89,7 +90,7 @@ class Sheet {
   insertColumnsAfter(c, n) { this.shiftCols(c + 1, n); return this; }
   insertColumnAfter(c) { return this.insertColumnsAfter(c, 1); }
   deleteColumns(c, n) {
-    for (const arr of [this.v, this.n, this.l, this.bg, this.f]) arr.forEach((row) => row && row.splice(c - 1, n));
+    for (const arr of [this.v, this.n, this.l, this.bg, this.f, this.fc]) arr.forEach((row) => row && row.splice(c - 1, n));
     this.depth.splice(c, n);
     this.hiddenCols = new Set([...this.hiddenCols].filter((x) => x < c || x >= c + n).map((x) => (x >= c + n ? x - n : x)));
     this.merges = this.merges.filter(([, mc, , mn]) => mc + mn - 1 < c || mc >= c + n).map(([r, mc, nr, mn]) => (mc >= c + n ? [r, mc - n, nr, mn] : [r, mc, nr, mn]));
@@ -97,7 +98,7 @@ class Sheet {
     return this;
   }
   insertRowBefore(r) {
-    for (const arr of [this.v, this.n, this.l, this.bg, this.f]) {
+    for (const arr of [this.v, this.n, this.l, this.bg, this.f, this.fc]) {
       while (arr.length < r - 1) arr.push([]);
       arr.splice(r - 1, 0, []);
     }
@@ -122,7 +123,7 @@ class Sheet {
   protect() { return protection(this, null); }
   copyTo(ss) {
     const s = ss.insertSheet('사본 ' + this.name);
-    for (const k of ['v', 'n', 'l', 'bg', 'f']) s[k] = this[k].map((row) => (row ? row.slice() : row));
+    for (const k of ['v', 'n', 'l', 'bg', 'f', 'fc']) s[k] = this[k].map((row) => (row ? row.slice() : row));
     Object.assign(s, { rows: this.rows, cols: this.cols, merges: this.merges.map((m) => m.slice()), depth: this.depth.slice(), hiddenCols: new Set(this.hiddenCols) });
     return s;
   }
@@ -174,6 +175,8 @@ function rangeOf(sh, r, c, nr, nc) {
     setNote(t) { each((rr, cc) => sh.put(sh.n, rr, cc, t)); return proxy; },
     clearNote() { each((rr, cc) => sh.put(sh.n, rr, cc, undefined)); return proxy; },
     clearContent() { each((rr, cc) => { sh.put(sh.v, rr, cc, undefined); sh.put(sh.l, rr, cc, undefined); }); return proxy; },
+    clear() { each((rr, cc) => { for (const arr of [sh.v, sh.l, sh.bg, sh.f, sh.fc]) sh.put(arr, rr, cc, undefined); }); return proxy; },
+    setFontColor(c) { each((rr, cc) => sh.put(sh.fc, rr, cc, c ?? undefined)); return proxy; },
     setNumberFormat(f) { each((rr, cc) => sh.put(sh.f, rr, cc, f)); return proxy; },
     setBackground(b) { each((rr, cc) => sh.put(sh.bg, rr, cc, b ?? undefined)); return proxy; },
     setRichTextValue(t) { sh.put(sh.v, r, c, t.getText()); sh.put(sh.l, r, c, t.getLinkUrl()); return proxy; },

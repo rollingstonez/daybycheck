@@ -31,6 +31,14 @@ var SPECIAL_TIME = '점검시각';
 var SPECIAL_REMARK = '특이사항'; // 점검표에 없는 이상을 적는 행 (없으면 첫 저장 때 자동으로 만든다)
 var PHOTO_LOG = '_사진기록';    // 사진 한 장 = 한 줄 (칸 안 미리보기 + 원본 링크)
 var PHOTO_COLOR = '#fce8b2';   // 사진이 있는 칸 배경 (연한 주황)
+var BAD_COLOR = '#f4c7c3';     // 기준을 벗어나 조치가 필요한 칸 (빨강)
+var BAD_FONT = '#b3261e';
+var DONE_COLOR = '#d9ead3';    // 조치를 마친 칸 (연한 초록)
+var ACTION_TAB = '_조치기록';   // 기준 벗어남 한 건 = 한 줄 (조치 필요 → 조치 완료)
+var ACTION_HEADER = ['상태', '날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 내용', '조치자', '조치 시각', '점검자', '발견 시각'];
+var ST_OPEN = '조치 필요';
+var ST_DONE = '조치 완료';
+var ST_CLEARED = '해소(정정)';
 
 /* ───────────── 구글 시트에서 실행되는 부분 ───────────── */
 
@@ -47,6 +55,7 @@ function doPost(e) {
     if (body.action === 'submit') return json_(submit_(body));
     if (body.action === 'approve') return json_(approve_(body));
     if (body.action === 'correct') return json_(correct_(body));
+    if (body.action === 'act') return json_(act_(body));
     if (body.action === 'verify') return json_(verify_(body));
     if (body.action === 'resolve') return json_(resolve_(body));
     if (body.action === 'protect') return json_(protect_());
@@ -128,7 +137,7 @@ function read_(b) {
   var ss = SpreadsheetApp.getActive();
   var firstTime = !ss.getSheetByName(APPROVED_TAB); // 처음 연결할 때는 전체를 읽어 확정본을 만든다
   var tabs = readTabs_(ss, firstTime ? null : (b && b.recent) || null);
-  return { ok: true, name: ss.getName(), tabs: tabs, approved: approved_(ss, tabs), pinRequired: !!ADMIN_PIN, corrections: readCorrections_(ss) };
+  return { ok: true, name: ss.getName(), tabs: tabs, approved: approved_(ss, tabs), pinRequired: !!ADMIN_PIN, corrections: readCorrections_(ss), actions: readActions_(ss) };
 }
 
 function stamp_() {
@@ -256,6 +265,26 @@ function correct_(b) {
     cell.setNote(note ? note + '\n' + line : line);
     appendRows_(hiddenSheet_(LOG_TAB, LOG_HEADER), [[stamp, '정정', b.tab, b.date, b.label, b.value, cur, reason, b.inspector || '']]);
     appendRows_(hiddenSheet_(CORR_TAB, CORR_HEADER), [[stamp, b.tab, b.date, b.label, cur, b.value, reason, b.inspector || '']]);
+    // 정정한 값으로 기준 벗어남을 다시 판단: 이제 정상이면 «해소(정정)», 새로 벗어났으면 «조치 필요»
+    try {
+      var it = null;
+      rs.data.items.forEach(function (x) { if (x.label === dc_str(b.label)) it = x; });
+      if (it) {
+        var k = dc_itemKind(it);
+        var hasPhoto = blk.ph >= 0 && Number(grid[r][blk.ph]) > 0;
+        var ash = SpreadsheetApp.getActive().getSheetByName(ACTION_TAB);
+        var f = ash ? findAction_(ash, b.tab, b.date, b.label) : { row: -1, status: '' };
+        if (dc_isBad(k, b.value)) {
+          var st = recordBad_({ tab: b.tab, date: b.date, no: it.no, label: dc_str(b.label), value: b.value, crit: k.crit, by: b.inspector || '', inspector: b.inspector || '', stamp: stamp });
+          if (f.row >= 0) ash.getRange(f.row, 6).setNumberFormat('@').setValue(String(b.value));
+          paintValue_(cell, st, hasPhoto);
+        } else {
+          if (f.row >= 0 && f.status === ST_OPEN) paintStatus_(ash, f.row, ST_CLEARED);
+          paintValue_(cell, 'ok', hasPhoto);
+          cell.setNote(String(cell.getNote() || '').split('\n').filter(function (l) { return l.charAt(0) !== '⚠'; }).join('\n'));
+        }
+      }
+    } catch (e) { /* 색·조치기록은 보조 — 정정은 이미 저장됨 */ }
     return { ok: true };
   } finally {
     lock.releaseLock();
@@ -304,7 +333,8 @@ function submit_(b) {
     }
 
     var noOf = {}; // 항목 → 번호 (사진 폴더·사진 기록에 번호를 붙여 번호만으로도 찾을 수 있게)
-    rs.data.items.forEach(function (it) { if (it.no) noOf[it.label] = it.no; });
+    var itemOf = {}; // 항목 → 시트에서 읽은 항목 (기준 벗어남 판단용)
+    rs.data.items.forEach(function (it) { itemOf[it.label] = it; if (it.no) noOf[it.label] = it.no; });
     var missing = [];
     var uploaded = [];
     var locked = [];   // 이미 다른 값이 기록되어 있어 건너뛴 항목
@@ -314,7 +344,8 @@ function submit_(b) {
     var old = function (r, c) { return !fresh && c >= 0 && grid[r] && grid[r][c] !== undefined && grid[r][c] !== null ? grid[r][c] : ''; };
     var entries = (b.entries || []).concat([
       { label: SPECIAL_INSPECTOR, value: b.inspector || '' },
-      { label: SPECIAL_TIME, value: b.time ? "'" + b.time : '' },
+      // 점검시각: 실제로 입력한 날짜와 시각 (지난 날짜를 나중에 입력해도 언제 입력했는지 남는다)
+      { label: SPECIAL_TIME, value: b.inputAt ? "'" + b.inputAt : b.time ? "'" + b.time : '' },
     ]);
     entries.forEach(function (en) {
       var r = dc_findRow(labels, en.label, first);
@@ -373,8 +404,22 @@ function submit_(b) {
           photoRows.push({ date: b.date, time: b.time || '', tab: b.tab, label: numbered, value: val, note: en.note || '', inspector: b.inspector || '', url: res.saved[i].url, thumb: p.thumb });
         });
       }
-      // 접어 둔 칸을 펼치지 않아도 보이게 입력값 칸 메모에 특이사항·사진 장수를 적는다
-      if (blk.rm >= 0 && (remarkChanged || (en.photos && en.photos.length))) cell.setNote(dc_cellNote(remark, photoCount, cell.getNote()));
+      // 기준을 벗어난 값: 칸을 빨갛게 하고 _조치기록 에 «조치 필요»로 올린다. 바로 조치했으면(조치 내용) 초록 + «조치 완료»
+      var it = itemOf[dc_str(en.label)];
+      var k = it ? dc_itemKind(it) : null;
+      var now = d === 'write' ? val : cur; // 이미 기록된 칸이면 그 값으로 판단
+      var bad = !!(k && dc_isBad(k, now));
+      var action = dc_str(en.action);
+      var state = '';
+      if (bad) {
+        state = recordBad_({ tab: b.tab, date: b.date, no: it.no, label: dc_str(en.label), value: now, crit: k.crit, remark: remark, action: action, by: b.inspector || '', inspector: b.inspector || '', stamp: stamp });
+        paintValue_(cell, state, photoCount > 0);
+        if (action) logRows.push([stamp, '조치', b.tab, b.date, en.label, action, '', '', b.inspector || '']);
+      }
+      // 접어 둔 칸을 펼치지 않아도 보이게 입력값 칸 메모에 기준 벗어남·특이사항·사진 장수·조치를 적는다
+      if (blk.rm >= 0 && (remarkChanged || (en.photos && en.photos.length) || bad)) {
+        cell.setNote(dc_cellNote(remark, photoCount, cell.getNote(), bad ? k.crit || true : '', action ? '조치: ' + action + ' · ' + (b.inspector ? b.inspector + ' ' : '') + stamp : ''));
+      }
     });
     appendRows_(hiddenSheet_(LOG_TAB, LOG_HEADER), logRows);
     if (photoRows.length) { try { logPhotos_(photoRows); } catch (e) { /* 사진 기록 탭은 보조 — 입력은 이미 저장됨 */ } }
@@ -399,7 +444,7 @@ function insertBlock_(sh, L, date) {
   try { sh.showColumns(c1, n); } catch (e) { /* 접힌 칸 옆에 넣으면 같이 숨겨질 수 있어 펼쳐 둔다 */ }
   var body = sh.getRange(1, c1, sh.getMaxRows(), n);
   try { body.breakApart(); } catch (e) { /* 합친 칸이 없으면 그대로 */ }
-  body.clearContent().clearNote().setBackground(null); // 옆 칸 서식이 따라오지 않게
+  body.clear().clearNote(); // 옆 칸(사진저장)의 링크·가운데 정렬·색 같은 서식이 따라오지 않게 내용과 서식을 모두 지운다
   sh.getRange(L.dr + 1, c1).setValue(date).setNumberFormat('M/d');
   if (!L.two) return;
   sh.getRange(L.hr + 1, c1, 1, n).setValues([L.sub.length ? L.sub : DC_SUB_DEFAULT.slice(0, n)]);
@@ -422,6 +467,130 @@ function groupBlock_(sh, c1, n) {
     sh.getColumnGroup(c1 + 1, 1).collapse();
   } catch (e) {
     /* 묶지 못해도 입력은 계속된다 (칸이 펼쳐진 채로 보일 뿐) */
+  }
+}
+
+/* ───────────── 기준 벗어남 · 조치 기록 ───────────── */
+
+/** _조치기록 탭 (보이는 탭, 없으면 만든다) */
+function actionSheet_() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(ACTION_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(ACTION_TAB, ss.getNumSheets());
+    sh.getRange(1, 1, 1, ACTION_HEADER.length).setValues([ACTION_HEADER]).setFontWeight('bold').setBackground('#f1f3f4');
+    sh.setFrozenRows(1);
+    sh.setTabColor('#d93025');
+    sh.setColumnWidth(8, 200);
+    sh.setColumnWidth(9, 240);
+  }
+  return sh;
+}
+
+function readActions_(ss) {
+  var sh = ss.getSheetByName(ACTION_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return dc_groupActions(sh.getRange(2, 1, sh.getLastRow() - 1, ACTION_HEADER.length).getValues());
+}
+
+/** 그 칸의 조치 기록 행 (시트 행 번호, 없으면 -1) 과 상태 */
+function findAction_(sh, tab, date, label) {
+  var n = sh.getLastRow();
+  if (n < 2) return { row: -1, status: '' };
+  var rows = sh.getRange(2, 1, n - 1, 5).getValues();
+  for (var i = rows.length - 1; i >= 0; i--) {
+    if (dc_str(rows[i][2]) === tab && dc_str(rows[i][1]) === date && dc_str(rows[i][4]) === dc_str(label)) return { row: i + 2, status: dc_str(rows[i][0]) };
+  }
+  return { row: -1, status: '' };
+}
+
+/** 상태 칸 색: 조치 필요 = 빨강, 완료 = 초록 */
+function paintStatus_(sh, row, status) {
+  sh.getRange(row, 1).setValue(status).setFontWeight('bold')
+    .setBackground(status === ST_OPEN ? BAD_COLOR : status === ST_DONE ? DONE_COLOR : null)
+    .setFontColor(status === ST_OPEN ? BAD_FONT : null);
+}
+
+/** 입력값 칸 색: bad = 조치 필요(빨강), done = 조치 완료(초록), 그 밖에는 사진이 있으면 주황 */
+function paintValue_(cell, state, hasPhoto) {
+  if (state === 'bad') cell.setBackground(BAD_COLOR).setFontColor(BAD_FONT).setFontWeight('bold');
+  else if (state === 'done') cell.setBackground(DONE_COLOR).setFontColor(null).setFontWeight('normal');
+  else cell.setBackground(hasPhoto ? PHOTO_COLOR : null).setFontColor(null).setFontWeight('normal');
+}
+
+/**
+ * 기준을 벗어난 값을 조치 기록에 올리거나(조치 필요), 조치 내용이 있으면 완료로 바꾼다.
+ * 돌려주는 값: 'bad' | 'done'
+ */
+function recordBad_(info) {
+  var sh = actionSheet_();
+  var f = findAction_(sh, info.tab, info.date, info.label);
+  var action = dc_str(info.action);
+  if (f.row < 0) {
+    var st = action ? ST_DONE : ST_OPEN;
+    appendRows_(sh, [[st, info.date, info.tab, info.no || '', info.label, String(info.value), info.crit || '', info.remark || '', action, action ? info.by || '' : '', action ? info.stamp : '', info.inspector || '', info.stamp]]);
+    paintStatus_(sh, sh.getLastRow(), st);
+    return action ? 'done' : 'bad';
+  }
+  if (info.remark) sh.getRange(f.row, 8).setValue(info.remark);
+  if (action) {
+    sh.getRange(f.row, 9, 1, 3).setNumberFormat('@').setValues([[action, info.by || '', info.stamp]]);
+    paintStatus_(sh, f.row, ST_DONE);
+    return 'done';
+  }
+  return f.status === ST_DONE ? 'done' : 'bad';
+}
+
+/**
+ * 조치 입력: 기준을 벗어난 칸에 조치 내용을 남긴다 (사진 선택).
+ * 시트 칸은 초록으로 바뀌고 메모에 «✔ 조치 …», _조치기록 은 «조치 완료».
+ */
+function act_(b) {
+  var action = dc_str(b.text); // 조치 내용 (b.action 은 요청 종류 «act»)
+  if (!action) throw new Error('조치 내용을 입력하세요');
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    var sh = SpreadsheetApp.getActive().getSheetByName(b.tab);
+    if (!sh) throw new Error('시트에 "' + b.tab + '" 탭이 없습니다');
+    var rs = readSheet_(sh, Number(String(b.date).slice(0, 4)));
+    var grid = rs.grid, L = rs.L;
+    var blk = dc_block(L, b.date);
+    if (!blk) throw new Error('그 날짜의 기록이 없습니다');
+    var r = dc_findRow(dc_labels(grid, L), b.label, L.hr + 1);
+    if (r < 0) throw new Error('시트에 "' + b.label + '" 항목이 없습니다');
+    var it = null;
+    rs.data.items.forEach(function (x) { if (x.label === dc_str(b.label)) it = x; });
+    var k = it ? dc_itemKind(it) : { crit: '' };
+    var stamp = stamp_();
+    var by = dc_str(b.inspector);
+    var line = action + ' · ' + (by ? by + ' ' : '') + stamp;
+    var cell = sh.getRange(r + 1, blk.v + 1);
+    var numbered = (it && it.no ? it.no + ' ' : '') + dc_str(b.label);
+
+    var uploaded = [];
+    var photoCount = Number(grid[r][blk.ph]) || 0;
+    if (b.photos && b.photos.length) {
+      var res = savePhotos_(b.tab, b.date, numbered, b.photos);
+      uploaded = res.saved;
+      if (blk.ph >= 0) {
+        photoCount = res.count;
+        sh.getRange(r + 1, blk.ph + 1)
+          .setRichTextValue(SpreadsheetApp.newRichTextValue().setText(String(res.count)).setLinkUrl(res.link).build())
+          .setHorizontalAlignment('center');
+      }
+      try {
+        logPhotos_(b.photos.map(function (p, i) { return { date: b.date, time: b.time || '', tab: b.tab, label: numbered, value: grid[r][blk.v], note: '조치: ' + action, inspector: by, url: res.saved[i].url, thumb: p.thumb }; }));
+      } catch (e) { /* 사진 기록 탭은 보조 */ }
+    }
+    recordBad_({ tab: b.tab, date: b.date, no: it && it.no, label: dc_str(b.label), value: grid[r][blk.v], crit: k.crit, action: action, by: by, stamp: stamp });
+    paintValue_(cell, 'done', photoCount > 0);
+    var remark = blk.rm >= 0 ? dc_str(grid[r][blk.rm]) : '';
+    cell.setNote(dc_cellNote(remark, photoCount, cell.getNote(), k.crit || true, '조치: ' + line));
+    appendRows_(hiddenSheet_(LOG_TAB, LOG_HEADER), [[stamp, '조치', b.tab, b.date, dc_str(b.label), action, '', '', by]]);
+    return { ok: true, photos: uploaded };
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -822,12 +991,29 @@ function dc_findRow(labels, label, from) {
  * 입력값 칸의 메모 (접어 둔 특이사항·사진 칸을 펼치지 않아도 마우스를 올리면 보이게)
  * 정정 기록(✎ 로 시작하는 줄)은 지우지 않고 아래에 남긴다.
  */
-function dc_cellNote(remark, photoCount, old) {
-  var keep = String(old || '').split('\n').filter(function (l) { return l.charAt(0) === '✎'; });
+function dc_cellNote(remark, photoCount, old, bad, action) {
+  var keep = String(old || '').split('\n').filter(function (l) { return l.charAt(0) === '✎' || l.charAt(0) === '✔'; });
   var lines = [];
+  if (bad) lines.push('⚠ 기준 벗어남' + (bad === true ? '' : ' (기준 ' + bad + ')'));
   if (remark) lines.push('💬 ' + remark);
   if (photoCount) lines.push('📷 사진 ' + photoCount + '장 (오른쪽 «사진저장» 칸)');
+  if (action && keep.indexOf('✔ ' + action) < 0) keep.push('✔ ' + action);
   return lines.concat(keep).join('\n');
+}
+
+/** _조치기록 탭 행 → [{ status, date, tab, no, label, value, crit, remark, action, by, at }] */
+function dc_groupActions(rows) {
+  return rows
+    .filter(function (r) { return dc_str(r[2]) !== '' && dc_str(r[4]) !== ''; })
+    .map(function (r) {
+      return { status: dc_str(r[0]), date: dc_str(r[1]), tab: dc_str(r[2]), no: dc_str(r[3]), label: dc_str(r[4]), value: dc_str(r[5]), crit: dc_str(r[6]), remark: dc_str(r[7]), action: dc_str(r[8]), by: dc_str(r[9]), at: dc_str(r[10]) };
+    });
+}
+
+/** 항목의 해석 결과 (기준·숫자/선택 판단) */
+function dc_itemKind(it) {
+  var vals = Object.keys(it.values || {}).map(function (k) { return it.values[k]; });
+  return dc_kind(it.label, it.criteria, vals, it.unit);
 }
 
 /* ── 승인 목록 (순수 함수) ── */
@@ -1195,7 +1381,7 @@ function makeReport_(tabName, month) {
   var tz = tz_();
   var data = readSheet_(src, Number(month.slice(0, 4))).data;
   var now = new Date();
-  var rep = dc_reportGrid(tabName, data, month, Utilities.formatDate(now, tz, 'yyyy-MM-dd'), Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'));
+  var rep = dc_reportGrid(tabName, data, month, Utilities.formatDate(now, tz, 'yyyy-MM-dd'), Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), readActions_(ss));
   var m = rep.meta;
 
   var sh = ss.getSheetByName(rep.sheetName) || ss.insertSheet(rep.sheetName, ss.getNumSheets());
@@ -1368,7 +1554,7 @@ function dc_dayText(ds) {
  * 월간 보고서 표 만들기 → { sheetName, width, rows[][], meta }
  * meta 의 행·열 번호는 0부터. 시트에 쓰는 쪽(makeReport_)과 가짜 서버가 함께 쓴다.
  */
-function dc_reportGrid(tab, data, month, todayStr, nowText) {
+function dc_reportGrid(tab, data, month, todayStr, nowText, actions) {
   var y = Number(month.slice(0, 4)), mo = Number(month.slice(5, 7));
   var dates = data.dates.filter(function (d) { return d.slice(0, 7) === month; }).sort();
   var items = data.items.map(function (it) {
@@ -1422,6 +1608,13 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
   var top = Object.keys(badCount).sort(function (a, b) { return badCount[b] - badCount[a]; }).slice(0, 3);
   var lineBad = push([badTotal ? '• 기준을 벗어난 경우 ' + badTotal + '건 — ' + top.map(function (l) { return l + ' ' + badCount[l] + '회'; }).join(', ') : '• 기준을 벗어난 항목은 없었습니다.']);
   if (badTotal) meta.bad.push([lineBad, 0]);
+  var acts = (actions || []).filter(function (a) { return a.tab === tab && String(a.date).slice(0, 7) === month; });
+  if (acts.length) {
+    var open = acts.filter(function (a) { return a.status === ST_OPEN; }).length;
+    var done = acts.filter(function (a) { return a.status === ST_DONE; }).length;
+    var lineAct = push(['• 조치: 완료 ' + done + '건' + (open ? ' · 아직 조치가 필요한 것 ' + open + '건 («' + ACTION_TAB + '» 탭)' : ' · 남은 조치 없음')]);
+    if (open) meta.bad.push([lineAct, 0]);
+  }
   if (photoTotal) push(['• 현장 사진 ' + photoTotal + '장 (아래 «이상 · 사진 목록», 전체는 «' + PHOTO_LOG + '» 탭)']);
   items.forEach(function (x) {
     if (x.k.type !== 'number') return;
