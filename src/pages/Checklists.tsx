@@ -125,13 +125,14 @@ function SheetConnect() {
       </p>
       <label>
         웹 앱 URL
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" inputMode="url" autoCapitalize="off" autoCorrect="off" />
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="여기에 웹 앱 URL 붙여 넣기 (https://script.google.com/…/exec)" inputMode="url" autoCapitalize="off" autoCorrect="off" />
       </label>
       <label>
         비밀번호
         <input value={token} onChange={(e) => setToken(e.target.value)} autoCapitalize="off" autoCorrect="off" />
       </label>
       {err && <div className="bad-text small">⚠ {err}</div>}
+      {!url.trim() && <div className="muted small">웹 앱 URL을 넣으면 «연결»을 누를 수 있습니다.</div>}
       <div className="row-btns">
         <button className="btn primary" disabled={busy || !url.trim()} onClick={doConnect}>{busy ? '연결 중…' : '연결'}</button>
         {cfg && <button className="btn" onClick={() => setEditing(false)}>취소</button>}
