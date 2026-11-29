@@ -24,17 +24,7 @@ export default function Home() {
         <h1>오늘의 점검</h1>
       </header>
 
-      {cfg ? (
-        <button className={'sync-line ' + (sync.error ? 'err' : '')} disabled={sync.busy} onClick={() => syncNow()}>
-          {sync.busy
-            ? '⟳ 구글 시트에 보내는 중…'
-            : sync.error
-              ? '⚠ 구글 시트에 보내지 못했습니다 · 눌러서 다시 시도'
-              : unsent
-                ? `⏳ 보낼 기록 ${unsent}건 · 인터넷이 연결되면 자동으로 보냅니다`
-                : `✓ 구글 시트와 맞춰짐${sync.lastSync ? ' · ' + new Date(sync.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : ''} · 눌러서 동기화`}
-        </button>
-      ) : (
+      {!cfg && (
         <button className="card list-card hint" onClick={() => go('checklists')}>
           <div className="grow">
             <div className="title">먼저 구글 시트를 연결하세요</div>
@@ -65,6 +55,23 @@ export default function Home() {
           </button>
         );
       })}
+
+      {cfg && (
+        <div className={'sync-box ' + (sync.error ? 'err' : '')}>
+          <div className="small">
+            {sync.busy
+              ? '⟳ 구글 시트에 보내는 중…'
+              : sync.error
+                ? '⚠ 구글 시트에 보내지 못했습니다 · 다시 눌러 주세요'
+                : unsent
+                  ? `⏳ 보낼 기록 ${unsent}건 · 인터넷이 연결되면 자동으로 보냅니다`
+                  : `✓ 구글 시트와 맞춰짐${sync.lastSync ? ' · ' + new Date(sync.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : ''}`}
+          </div>
+          <button className="btn primary big" disabled={sync.busy} onClick={() => syncNow()}>
+            {sync.busy ? '보내는 중…' : '⟳ 구글 시트 동기화'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

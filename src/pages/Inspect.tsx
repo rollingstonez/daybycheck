@@ -33,6 +33,9 @@ export default function Inspect({ checklistId, recordId }: Props) {
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [correcting, setCorrecting] = useState<CheckItem | null>(null);
+  // 저장한 뒤: 구글 시트에 들어갔는지 보여 주고, 큰 «동기화» 버튼으로 확인할 수 있게
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const savedRec = useLiveQuery(() => (savedId ? db.records.get(savedId) : undefined), [savedId]);
   const sync = useSyncState();
   // 사진은 찍는 즉시 이 id로 기기에 저장해 둔다
   const tempId = useMemo(() => recordId ?? 'tmp-' + uid(), [recordId]);
@@ -185,7 +188,10 @@ export default function Inspect({ checklistId, recordId }: Props) {
       });
       localStorage.removeItem(draftKey);
       syncNow();
-      go();
+      if (checklist!.sheetTab && getConfig()) {
+        setConfirming(false);
+        setSavedId(finalId);
+      } else go();
     } finally {
       setSaving(false);
     }
@@ -334,9 +340,30 @@ export default function Inspect({ checklistId, recordId }: Props) {
             </ul>
             {items.length - filled > 0 && <div className="small muted">비어 있는 항목 {items.length - filled}개 — 나중에 이어서 입력할 수 있습니다.</div>}
             <div className="row-btns">
-              <button className="btn big" disabled={saving} onClick={() => setConfirming(false)}>돌아가서 확인</button>
+              <button className="btn big" disabled={saving} onClick={() => setConfirming(false)}>입력값 수정</button>
               <button className="btn primary big" disabled={saving} onClick={doSave}>{saving ? '저장 중…' : '저장'}</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {savedId && (
+        <div className="overlay">
+          <div className="sheet saved-sheet">
+            <h3>✓ 저장했습니다</h3>
+            <div className={'sync-status ' + (sync.error ? 'err' : savedRec?.synced ? 'ok' : '')}>
+              {sync.busy
+                ? '⟳ 구글 시트에 보내는 중…'
+                : savedRec?.synced
+                  ? `✓ 구글 시트에 기록됐습니다${sync.lastSync ? ' · ' + new Date(sync.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : ''}`
+                  : sync.error
+                    ? '⚠ 구글 시트에 보내지 못했습니다. 아래 버튼을 눌러 다시 보내세요. (' + sync.error + ')'
+                    : '⏳ 아직 구글 시트에 보내지 못했습니다. 인터넷이 연결되면 자동으로 보냅니다.'}
+            </div>
+            <button className="btn primary big" disabled={sync.busy} onClick={() => syncNow()}>
+              {sync.busy ? '보내는 중…' : '⟳ 구글 시트 동기화'}
+            </button>
+            <button className="btn big" onClick={() => go()}>점검 끝내기</button>
           </div>
         </div>
       )}
