@@ -493,14 +493,17 @@ function actionSheet_() {
     sh.insertColumnBefore(1);
     sh.getRange(1, 1).setValue('확인').setFontWeight('bold').setBackground('#f1f3f4');
     sh.setColumnWidth(1, 48);
-    var n = sh.getLastRow();
-    if (n > 1) {
-      var st = sh.getRange(2, 2, n - 1, 1).getValues();
-      var box = sh.getRange(2, 1, n - 1, 1);
-      box.insertCheckboxes();
-      box.setValues(st.map(function (r) { return [dc_str(r[0]) === ST_DONE]; }));
-    }
+    sh.getRange(2, 1, sh.getMaxRows() - 1, 1).clearFormat(); // 옆 «상태» 칸의 글자 서식·빨강이 따라오지 않게
     head = ['확인'].concat(head);
+  }
+  // «확인» 칸이 체크박스가 아니면(예전 모양에서 옮겨 왔거나 글자로 바뀐 경우) 상태에 맞춰 다시 만든다
+  var ci = head.indexOf('확인') + 1, si = head.indexOf('상태') + 1, last = sh.getLastRow();
+  if (ci > 0 && si > 0 && last > 1 && typeof sh.getRange(2, ci).getValue() !== 'boolean') {
+    var st = sh.getRange(2, si, last - 1, 1).getValues();
+    var box = sh.getRange(2, ci, last - 1, 1);
+    box.clearFormat();
+    box.insertCheckboxes();
+    box.setValues(st.map(function (r) { return [dc_str(r[0]) === ST_DONE]; }));
   }
   ACTION_HEADER.forEach(function (name) {
     if (head.indexOf(name) >= 0) return;
@@ -569,8 +572,7 @@ function recordBad_(info) {
   if (f.row < 0) {
     var st = action ? ST_DONE : ST_OPEN;
     var row = Math.max(2, sh.getLastRow() + 1);
-    var box = sh.getRange(row, c['확인']);
-    box.insertCheckboxes();
+    sh.getRange(row, c['확인']).clearFormat().insertCheckboxes();
     setText(row, '날짜', info.date);
     setText(row, '점검표', info.tab);
     setText(row, '번호', info.no || '');

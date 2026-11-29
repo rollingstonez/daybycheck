@@ -179,6 +179,7 @@ function rangeOf(sh, r, c, nr, nc) {
     clearNote() { each((rr, cc) => sh.put(sh.n, rr, cc, undefined)); return proxy; },
     clearContent() { each((rr, cc) => { sh.put(sh.v, rr, cc, undefined); sh.put(sh.l, rr, cc, undefined); }); return proxy; },
     clear() { each((rr, cc) => { for (const arr of [sh.v, sh.l, sh.bg, sh.f, sh.fc]) sh.put(arr, rr, cc, undefined); }); return proxy; },
+    clearFormat() { each((rr, cc) => { for (const arr of [sh.bg, sh.f, sh.fc]) sh.put(arr, rr, cc, undefined); }); return proxy; },
     setFontColor(c) { each((rr, cc) => sh.put(sh.fc, rr, cc, c ?? undefined)); return proxy; },
     setNumberFormat(f) { each((rr, cc) => sh.put(sh.f, rr, cc, f)); return proxy; },
     setBackground(b) { each((rr, cc) => sh.put(sh.bg, rr, cc, b ?? undefined)); return proxy; },
