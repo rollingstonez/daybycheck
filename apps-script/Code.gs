@@ -1,11 +1,13 @@
 /**
  * DayByCheck ↔ 구글 시트 연결 스크립트
  *
- * 시트 모양 (탭 하나 = 점검표 하나)
- *   A열: 점검사항   예) 밸브, 오일 (ml), 헬륨(Kg), 온도(℃)
- *   B열: 기준 (선택) 예) on/off, 100~150, 40 이상, 95 이하, 사진
- *   1행: 날짜       예) 11/11, 11/12 ...
+ * 시트 모양 (탭 하나 = 점검표 하나, 칸은 이름으로 찾으므로 순서는 바꿔도 됩니다)
+ *   2행 제목: 번호 │ 점검사항 │ 단위 │ 기준 │ 필수값 지정 │ (사진 필수) │ 입력값 │ 특이사항 │ 사진저장 │ 입력값 …
+ *   1행: 날짜 (날짜마다 입력값·특이사항·사진저장 3칸을 합친 칸) — 앱에서 처음 저장할 때 자동으로 만들어짐
+ *     기준 예) on/off, 100~150, 40 이상, 95 이하 / 필수값 지정·사진 필수: Y 또는 N
+ *   특이사항·사진저장 칸은 접혀 있고, 날짜 위 [+] 를 누르면 펼쳐집니다.
  *   맨 아래 "점검자", "점검시각" 행은 앱이 자동으로 만듭니다.
+ *   (예전 한 줄 양식 «점검사항 │ 기준 │ 날짜 …» 도 그대로 읽습니다)
  *
  * 설치 방법은 같은 폴더의 설치방법.md 를 보세요.
  */
@@ -22,8 +24,8 @@ var LOG_TAB = '_기록';   // 입력·정정 장부 (덧붙이기만 함, 숨김
 var CORR_TAB = '_정정'; // 정정 내역만 따로 (앱이 읽어서 «정정됨»으로 표시)
 var LOG_HEADER = ['시각', '구분', '탭', '날짜', '항목', '값', '이전값', '사유', '점검자'];
 var CORR_HEADER = ['시각', '탭', '날짜', '항목', '이전값', '정정값', '사유', '정정자'];
-var PROTECT_DESC = '데일리체크 기록 보호'; // 스크립트가 거는 시트 보호의 이름 (기존 시트의 보호를 찾는 기준이라 이름 변경 후에도 그대로 둠)
-var PHOTO_FOLDER = '데일리체크 사진'; // 기존 사진이 있는 드라이브 폴더라 이름 변경 후에도 그대로 둠
+var PROTECT_DESC = 'DayByCheck 기록 보호'; // 스크립트가 거는 시트 보호의 이름 (이 이름으로 보호를 찾으므로 연결 후에는 바꾸지 마세요)
+var PHOTO_FOLDER = 'DayByCheck 사진'; // 드라이브 사진 폴더 (사진 폴더 / 탭 / 날짜 항목)
 var SPECIAL_INSPECTOR = '점검자';
 var SPECIAL_TIME = '점검시각';
 var SPECIAL_REMARK = '특이사항'; // 점검표에 없는 이상을 적는 행 (없으면 첫 저장 때 자동으로 만든다)
@@ -63,9 +65,33 @@ function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
+function tz_() {
+  return SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+}
+
 function fmt_() {
-  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+  var tz = tz_();
   return function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+}
+
+/** 칸마다 걸린 링크 주소 (사진저장 칸) */
+function links_(rng) {
+  try {
+    return rng.getRichTextValues().map(function (row) {
+      return row.map(function (t) { return (t && t.getLinkUrl()) || ''; });
+    });
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 탭 하나 읽기 → { grid, L(모양), data(dc_read 결과) } */
+function readSheet_(sh, year) {
+  var rng = sh.getDataRange();
+  var grid = rng.getValues();
+  var y = year || new Date().getFullYear();
+  var fmt = fmt_();
+  return { grid: grid, L: dc_layout(grid, fmt, y), data: dc_read(grid, rng.getNotes(), fmt, y, links_(rng)) };
 }
 
 /**
@@ -73,8 +99,6 @@ function fmt_() {
  * (월별 탭이 해마다 쌓여도 동기화가 느려지지 않도록)
  */
 function readTabs_(ss, recentFrom) {
-  var fmt = fmt_();
-  var year = new Date().getFullYear();
   var now = new Date();
   var ny = now.getFullYear(), nm = now.getMonth() + 1;
   return ss.getSheets()
@@ -83,8 +107,8 @@ function readTabs_(ss, recentFrom) {
       var name = sh.getName();
       var ym = dc_tabYM(dc_parseTab(name), ny, nm);
       if (recentFrom && ym && ym < recentFrom) return { tab: name, lite: true, ym: ym };
-      var rng = sh.getDataRange();
-      var r = dc_read(rng.getValues(), rng.getNotes(), fmt, year);
+      // «11/5» 처럼 연도 없는 날짜는 탭의 연도로 읽는다 (1월에 지난해 12월 탭을 읽어도 맞게)
+      var r = readSheet_(sh, ym ? Number(ym.slice(0, 4)) : ny).data;
       r.tab = name;
       r.ym = ym;
       return r;
@@ -162,19 +186,17 @@ function approve_(b) {
 }
 
 /**
- * 새 달 탭 만들기: 지난달 탭을 복사하고 날짜별 값(C열부터)만 비운다.
- * 점검사항·기준·서식은 그대로 이어지고, 확정본(_승인본)도 지난달 것을 이어받아 다시 승인을 묻지 않는다.
+ * 새 달 탭 만들기: 지난달 탭을 복사하고 날짜 칸들을 지운다.
+ * 점검사항·단위·기준·필수·서식은 그대로 이어지고, 확정본(_승인본)도 지난달 것을 이어받아 다시 승인을 묻지 않는다.
  */
 function createMonthTab_(ss, from, name) {
   var src = ss.getSheetByName(from);
   if (!src) throw new Error('새 달 탭을 만들 기준 탭 "' + from + '" 이 없습니다');
   var sh = src.copyTo(ss);
   sh.setName(name);
-  var head = src.getRange(1, 1, 1, Math.min(2, src.getMaxColumns())).getValues()[0];
-  var startCol = dc_hasCriteria(head) ? 3 : 2;
-  if (sh.getMaxColumns() >= startCol) {
-    sh.getRange(1, startCol, sh.getMaxRows(), sh.getMaxColumns() - startCol + 1).clearContent().clearNote();
-  }
+  var L = readSheet_(sh).L;
+  var extra = sh.getMaxColumns() - L.def;
+  if (extra > 0) sh.deleteColumns(L.def + 1, extra); // 점검자·점검시각 값도 날짜 칸과 함께 지워진다
   try { ss.setActiveSheet(sh); ss.moveActiveSheet(src.getIndex() + 1); } catch (e) { /* 위치를 못 옮겨도 계속 */ }
   var ap = ss.getSheetByName(APPROVED_TAB);
   if (ap) writeApproved_(ap, dc_copyApproved(readApprovedRows_(ap), from, name, stamp_()));
@@ -217,17 +239,17 @@ function correct_(b) {
   try {
     var sh = SpreadsheetApp.getActive().getSheetByName(b.tab);
     if (!sh) throw new Error('시트에 "' + b.tab + '" 탭이 없습니다');
-    var grid = sh.getDataRange().getValues();
-    var loc = dc_locate(grid, b.date, fmt_(), new Date().getFullYear());
-    if (loc.col === null) throw new Error('그 날짜의 기록이 없습니다');
-    var labels = grid.map(function (row) { return String(row[0]).trim(); });
-    var r = dc_findRow(labels, b.label);
+    var rs = readSheet_(sh, Number(String(b.date).slice(0, 4)));
+    var grid = rs.grid, L = rs.L;
+    var blk = dc_block(L, b.date);
+    if (!blk) throw new Error('그 날짜의 기록이 없습니다');
+    var r = dc_findRow(dc_labels(grid, L), b.label, L.hr + 1);
     if (r < 0) throw new Error('시트에 "' + b.label + '" 항목이 없습니다');
-    var cur = grid[r][loc.col];
+    var cur = grid[r][blk.v];
     if (dc_decide(cur, b.value) !== 'locked') throw new Error('정정할 값이 비어 있거나 기존 값과 같습니다');
 
     var stamp = stamp_();
-    var cell = sh.getRange(r + 1, loc.col + 1);
+    var cell = sh.getRange(r + 1, blk.v + 1);
     cell.setValue(b.value);
     var line = '✎ 정정 ' + stamp + ': ' + cur + ' → ' + b.value + ' (사유: ' + reason + ')' + (b.inspector ? ' · ' + b.inspector : '');
     var note = cell.getNote();
@@ -248,34 +270,37 @@ function submit_(b) {
     var sh = ss0.getSheetByName(b.tab);
     if (!sh && b.createFrom) sh = createMonthTab_(ss0, b.createFrom, b.tab); // 새 달의 첫 입력: 지난달 탭을 복사해 새 탭을 만든다
     if (!sh) throw new Error('시트에 "' + b.tab + '" 탭이 없습니다');
-    var fmt = fmt_();
-    var grid = sh.getDataRange().getValues();
-    var loc = dc_locate(grid, b.date, fmt, new Date().getFullYear());
-
-    var col = loc.col; // 0부터 시작
-    if (col === null) {
-      sh.insertColumnAfter(loc.insertAfter + 1);
-      col = loc.insertAfter + 1;
-      sh.getRange(1, col + 1).setValue(b.date).setNumberFormat('M/d');
+    var year = Number(String(b.date).slice(0, 4));
+    var rs = readSheet_(sh, year);
+    var grid = rs.grid, L = rs.L;
+    var blk = dc_block(L, b.date);
+    var fresh = !blk; // 방금 새로 만든 날짜 칸이면 읽어 둔 값이 없다
+    if (fresh) {
+      insertBlock_(sh, L, b.date);
+      rs = readSheet_(sh, year);
+      grid = rs.grid; L = rs.L;
+      blk = dc_block(L, b.date);
+      if (!blk) throw new Error('시트에 ' + b.date + ' 날짜 칸을 만들지 못했습니다');
     }
 
     // 점검자·점검시각 행이 없으면 맨 아래에 추가
-    var labels = grid.map(function (row) { return String(row[0]).trim(); });
+    var labels = dc_labels(grid, L);
+    var first = L.hr + 1;
     [SPECIAL_INSPECTOR, SPECIAL_TIME].forEach(function (s) {
-      if (labels.indexOf(s) < 0) {
+      if (dc_findRow(labels, s, first) < 0) {
         var last = sh.getLastRow() + 1;
-        sh.getRange(last, 1).setValue(s);
+        sh.getRange(last, L.lc + 1).setValue(s);
         labels[last - 1] = s;
       }
     });
     // «이상 발견» 사진·메모용 특이사항 행: 없으면 점검자 행 바로 위에 만든다 (labels 의 n번째 = 시트 n+1행)
-    var wantsRemark = (b.entries || []).some(function (en) { return String(en.label).trim() === SPECIAL_REMARK; });
-    if (wantsRemark && labels.indexOf(SPECIAL_REMARK) < 0) {
-      var at = labels.indexOf(SPECIAL_INSPECTOR);
+    var wantsRemark = (b.entries || []).some(function (en) { return dc_str(en.label) === SPECIAL_REMARK; });
+    if (wantsRemark && dc_findRow(labels, SPECIAL_REMARK, first) < 0) {
+      var at = dc_findRow(labels, SPECIAL_INSPECTOR, first);
       sh.insertRowBefore(at + 1);
-      sh.getRange(at + 1, 1).setValue(SPECIAL_REMARK);
+      sh.getRange(at + 1, L.lc + 1).setValue(SPECIAL_REMARK);
       labels.splice(at, 0, SPECIAL_REMARK);
-      grid.splice(at, 0, [SPECIAL_REMARK]);
+      grid.splice(at, 0, []);
     }
 
     var missing = [];
@@ -284,76 +309,141 @@ function submit_(b) {
     var logRows = [];
     var photoRows = []; // _사진기록 탭에 줄 한 장씩
     var stamp = stamp_();
-    var fresh = loc.col === null; // 방금 새로 만든 날짜 열이면 읽어 둔 값이 없다
+    var old = function (r, c) { return !fresh && c >= 0 && grid[r] && grid[r][c] !== undefined && grid[r][c] !== null ? grid[r][c] : ''; };
     var entries = (b.entries || []).concat([
       { label: SPECIAL_INSPECTOR, value: b.inspector || '' },
       { label: SPECIAL_TIME, value: b.time ? "'" + b.time : '' },
     ]);
     entries.forEach(function (en) {
-      var r = dc_findRow(labels, en.label);
+      var r = dc_findRow(labels, en.label, first);
       if (r < 0) { missing.push(en.label); return; }
-      var cell = sh.getRange(r + 1, col + 1);
-      var cur = !fresh && grid[r] && grid[r][col] !== undefined ? grid[r][col] : '';
+      var cell = sh.getRange(r + 1, blk.v + 1);
+      var cur = old(r, blk.v);
       var val = en.value === null || en.value === undefined ? '' : en.value;
       if (en.label === SPECIAL_INSPECTOR) {
         // 점검자: 비어 있으면 기록, 다른 사람이 이어서 입력하면 이름을 덧붙임
         if (val !== '' && cur === '') cell.setValue(val);
         else if (val !== '' && String(cur).indexOf(String(val)) < 0) cell.setValue(cur + ', ' + val);
-      } else if (en.label === SPECIAL_TIME) {
-        if (val !== '' && cur === '') cell.setValue(val); // 점검시각은 처음 것을 유지
-      } else {
-        // 이미 기록된 칸은 덮어쓰지 않는다 (고치려면 «정정»)
-        var d = dc_decide(cur, val);
-        if (d === 'write') {
-          cell.setValue(val);
-          logRows.push([stamp, '입력', b.tab, b.date, en.label, val, '', '', b.inspector || '']);
-        } else if (d === 'locked') {
-          locked.push(en.label);
-        }
+        return;
       }
+      if (en.label === SPECIAL_TIME) {
+        if (val !== '' && cur === '') cell.setValue(val); // 점검시각은 처음 것을 유지
+        return;
+      }
+      // 이미 기록된 칸은 덮어쓰지 않는다 (고치려면 «정정»)
+      var d = dc_decide(cur, val);
+      if (d === 'write') {
+        cell.setValue(val);
+        logRows.push([stamp, '입력', b.tab, b.date, en.label, val, '', '', b.inspector || '']);
+      } else if (d === 'locked') {
+        locked.push(en.label);
+      }
+
+      // 특이사항: 날짜마다 있는 «특이사항» 칸에 (이미 적힌 글이 있으면 덧붙인다)
+      var note = dc_str(en.note);
+      var remark = dc_str(old(r, blk.rm));
+      var remarkChanged = false;
+      if (blk.rm >= 0 && note && remark.indexOf(note) < 0) {
+        remark = remark ? remark + ' / ' + note : note;
+        sh.getRange(r + 1, blk.rm + 1).setValue(remark);
+        logRows.push([stamp, '특이사항', b.tab, b.date, en.label, note, '', '', b.inspector || '']);
+        remarkChanged = true;
+      }
+
+      var photoCount = Number(old(r, blk.ph)) || 0;
       if (en.photos && en.photos.length) {
-        var saved = savePhotos_(b.tab, b.date, en.label, en.photos);
-        uploaded = uploaded.concat(saved);
-        var note = cell.getNote();
-        var add = dc_photoNote(saved.length, b.inspector, b.time, en.note, saved.map(function (p) { return p.url; }));
-        cell.setNote(note ? note + '\n\n' + add : add);
+        var res = savePhotos_(b.tab, b.date, en.label, en.photos);
+        uploaded = uploaded.concat(res.saved);
         cell.setBackground(PHOTO_COLOR); // 사진이 있는 칸은 연한 주황 (값은 그대로)
+        if (blk.ph >= 0) {
+          // 사진저장 칸: 장수(1, 2 …)를 누르면 사진(1장) 또는 그 날·그 항목의 사진 폴더(2장 이상)가 열린다
+          photoCount = res.count;
+          sh.getRange(r + 1, blk.ph + 1)
+            .setRichTextValue(SpreadsheetApp.newRichTextValue().setText(String(res.count)).setLinkUrl(res.link).build())
+            .setHorizontalAlignment('center');
+        } else {
+          var n0 = cell.getNote();
+          var add = dc_photoNote(res.saved.length, b.inspector, b.time, en.note, res.saved.map(function (p) { return p.url; }));
+          cell.setNote(n0 ? n0 + '\n\n' + add : add);
+        }
         en.photos.forEach(function (p, i) {
-          photoRows.push({ date: b.date, time: b.time || '', tab: b.tab, label: en.label, value: val, note: en.note || '', inspector: b.inspector || '', url: saved[i].url, thumb: p.thumb });
+          photoRows.push({ date: b.date, time: b.time || '', tab: b.tab, label: en.label, value: val, note: en.note || '', inspector: b.inspector || '', url: res.saved[i].url, thumb: p.thumb });
         });
       }
+      // 접어 둔 칸을 펼치지 않아도 보이게 입력값 칸 메모에 특이사항·사진 장수를 적는다
+      if (blk.rm >= 0 && (remarkChanged || (en.photos && en.photos.length))) cell.setNote(dc_cellNote(remark, photoCount, cell.getNote()));
     });
     appendRows_(hiddenSheet_(LOG_TAB, LOG_HEADER), logRows);
     if (photoRows.length) { try { logPhotos_(photoRows); } catch (e) { /* 사진 기록 탭은 보조 — 입력은 이미 저장됨 */ } }
     try { ensureProtection_(sh); } catch (e) { /* 보호를 걸지 못해도 입력은 저장됨 */ }
-    return { ok: true, tab: b.tab, column: col + 1, missing: missing, photos: uploaded, locked: locked };
+    return { ok: true, tab: b.tab, column: blk.v + 1, missing: missing, photos: uploaded, locked: locked };
   } finally {
     lock.releaseLock();
+  }
+}
+
+/**
+ * 새 날짜 칸 넣기 (날짜 순서에 맞는 자리)
+ *  두 줄 제목: 날짜 칸 3개(입력값·특이사항·사진저장, 지난 날짜 칸과 같은 이름)를 넣고 날짜 칸을 합친 뒤,
+ *             특이사항·사진저장은 열 그룹으로 묶어 접어 둔다 (날짜 위 [+] 를 누르면 펼쳐짐)
+ *  한 줄 제목: 날짜 칸 1개
+ */
+function insertBlock_(sh, L, date) {
+  var after = dc_insertAfter(L, date); // 0부터: 이 열 뒤에 넣는다
+  var n = L.two ? Math.max(1, L.sub.length) : 1;
+  var c1 = after + 2; // 새 칸의 첫 열 (1부터)
+  sh.insertColumnsAfter(after + 1, n);
+  try { sh.showColumns(c1, n); } catch (e) { /* 접힌 칸 옆에 넣으면 같이 숨겨질 수 있어 펼쳐 둔다 */ }
+  var body = sh.getRange(1, c1, sh.getMaxRows(), n);
+  try { body.breakApart(); } catch (e) { /* 합친 칸이 없으면 그대로 */ }
+  body.clearContent().clearNote().setBackground(null); // 옆 칸 서식이 따라오지 않게
+  sh.getRange(L.dr + 1, c1).setValue(date).setNumberFormat('M/d');
+  if (!L.two) return;
+  sh.getRange(L.hr + 1, c1, 1, n).setValues([L.sub.length ? L.sub : DC_SUB_DEFAULT.slice(0, n)]);
+  if (n > 1) {
+    sh.getRange(L.dr + 1, c1, 1, n).merge().setHorizontalAlignment('center');
+    groupBlock_(sh, c1, n);
+  }
+}
+
+/** 날짜 칸 묶음 중 입력값 칸만 보이게: 나머지 칸을 열 그룹으로 묶고 접는다 */
+function groupBlock_(sh, c1, n) {
+  try {
+    var d0 = sh.getColumnGroupDepth(c1);
+    if (d0 > 0) sh.getRange(1, c1, 1, 1).shiftColumnGroupDepth(-d0); // 옆 날짜의 묶음에 딸려 들어갔으면 빼낸다
+    for (var c = c1 + 1; c < c1 + n; c++) {
+      var d = sh.getColumnGroupDepth(c);
+      if (d !== 1) sh.getRange(1, c, 1, 1).shiftColumnGroupDepth(1 - d);
+    }
+    sh.setColumnGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE); // [+] 단추가 입력값 칸 위에
+    sh.getColumnGroup(c1 + 1, 1).collapse();
+  } catch (e) {
+    /* 묶지 못해도 입력은 계속된다 (칸이 펼쳐진 채로 보일 뿐) */
   }
 }
 
 /* ───────────── 시트 보호 ───────────── */
 
 /**
- * 기록 칸(날짜 열 전체)을 «보호된 범위(경고)»로 건다.
+ * 기록 칸(날짜 칸 전체)을 «보호된 범위(경고)»로 건다.
  *  - 시트에서 이 칸을 고치거나 이 칸이 들어 있는 행·열을 지우려 하면 구글 시트가 경고를 띄웁니다. (주인 포함)
- *  - 점검사항·기준 칸(A·B열)과 1행은 보호하지 않아서, 항목을 고치는 일은 그대로 할 수 있습니다.
+ *  - 점검사항·단위·기준·필수 칸과 제목 줄은 보호하지 않아서, 항목을 고치는 일은 그대로 할 수 있습니다.
  *  - 이 스크립트가 쓰는 값은 경고 없이 들어갑니다.
  */
 function ensureProtection_(sh) {
-  var head = sh.getRange(1, 1, 1, Math.min(2, sh.getMaxColumns())).getValues()[0];
-  var startCol = dc_hasCriteria(head) ? 3 : 2;
-  var rows = sh.getMaxRows() - 1;
+  var L = readSheet_(sh).L;
+  var startRow = L.hr + 2, startCol = L.def + 1;
+  var rows = sh.getMaxRows() - startRow + 1;
   var cols = sh.getMaxColumns() - startCol + 1;
   if (rows < 1 || cols < 1) return;
   var prots = sh.getProtections(SpreadsheetApp.ProtectionType.RANGE);
   for (var i = 0; i < prots.length; i++) {
     if (prots[i].getDescription() !== PROTECT_DESC) continue;
     var r = prots[i].getRange();
-    if (r.getRow() === 2 && r.getColumn() === startCol && r.getNumRows() >= rows && r.getNumColumns() >= cols) return; // 이미 충분히 보호됨
+    if (r.getRow() === startRow && r.getColumn() === startCol && r.getNumRows() >= rows && r.getNumColumns() >= cols) return; // 이미 충분히 보호됨
     prots[i].remove();
   }
-  var prot = sh.getRange(2, startCol, rows, cols).protect();
+  var prot = sh.getRange(startRow, startCol, rows, cols).protect();
   prot.setDescription(PROTECT_DESC);
   prot.setWarningOnly(true);
 }
@@ -421,40 +511,46 @@ function approvedCriteria_(tab, label) {
 function restoreFinding_(ss, f, rows, stamp, reason, by) {
   var sh = ss.getSheetByName(f.tab);
   if (!sh) return null;
-  var fmt = fmt_(), year = new Date().getFullYear();
-  var grid = sh.getDataRange().getValues();
-  var labels = grid.map(function (row) { return String(row[0]).trim(); });
+  var year = f.date && f.date !== '*' ? Number(String(f.date).slice(0, 4)) : new Date().getFullYear();
+  var rs = readSheet_(sh, year);
+  var grid = rs.grid, L = rs.L;
+  var labels = dc_labels(grid, L);
+  var first = L.hr + 1;
   var exp = dc_expectedMap(rows);
 
   if (f.kind === 'changed' || f.kind === 'deleted') {
-    var loc = dc_locate(grid, f.date, fmt, year);
-    var r = dc_findRow(labels, f.label);
-    if (loc.col === null || r < 0) return null;
-    sh.getRange(r + 1, loc.col + 1).setValue(dc_cast(f.expected));
+    var blk = dc_block(L, f.date);
+    var r = dc_findRow(labels, f.label, first);
+    if (!blk || r < 0) return null;
+    sh.getRange(r + 1, blk.v + 1).setValue(dc_cast(f.expected));
     return [[stamp, '복구', f.tab, f.date, f.label, f.expected, f.actual === undefined ? '' : f.actual, reason, by]];
   }
   if (f.kind === 'rowDeleted') {
-    var at = dc_findRow(labels, SPECIAL_INSPECTOR);
+    var at = dc_findRow(labels, SPECIAL_INSPECTOR, first);
     var rowNo = at < 0 ? grid.length + 1 : at + 1; // 점검자 행 바로 위 (원래 위치는 알 수 없음)
     sh.insertRowBefore(rowNo);
-    sh.getRange(rowNo, 1).setValue(f.label);
-    if (dc_hasCriteria(grid[0] || [])) sh.getRange(rowNo, 2).setValue(approvedCriteria_(f.tab, f.label));
+    sh.getRange(rowNo, L.lc + 1).setValue(f.label);
+    var sc = dc_splitCriteria(L, approvedCriteria_(f.tab, f.label));
+    if (L.cols.crit >= 0) sh.getRange(rowNo, L.cols.crit + 1).setValue(sc.crit);
+    if (L.cols.req >= 0) sh.getRange(rowNo, L.cols.req + 1).setValue(sc.req ? 'Y' : 'N');
+    if (L.cols.photo >= 0) sh.getRange(rowNo, L.cols.photo + 1).setValue(sc.photo ? 'Y' : 'N');
     (f.dates || []).forEach(function (d) {
-      var l = dc_locate(grid, d, fmt, year);
+      var b2 = dc_block(L, d);
       var e = exp[f.tab + dc_SEP + d + dc_SEP + f.label];
-      if (l.col !== null && e && e.v !== '') sh.getRange(rowNo, l.col + 1).setValue(dc_cast(e.v));
+      if (b2 && e && e.v !== '') sh.getRange(rowNo, b2.v + 1).setValue(dc_cast(e.v));
     });
     return [[stamp, '복구', f.tab, '*', f.label, '', '', reason, by]];
   }
   if (f.kind === 'dateDeleted') {
-    var loc2 = dc_locate(grid, f.date, fmt, year);
-    if (loc2.col !== null) return null;
-    sh.insertColumnAfter(loc2.insertAfter + 1);
-    var col = loc2.insertAfter + 1;
-    sh.getRange(1, col + 1).setValue(f.date).setNumberFormat('M/d');
+    if (dc_block(L, f.date)) return null;
+    insertBlock_(sh, L, f.date);
+    rs = readSheet_(sh, year);
+    var blk2 = dc_block(rs.L, f.date);
+    if (!blk2) return null;
+    var labels2 = dc_labels(rs.grid, rs.L);
     (f.cells || []).forEach(function (c) {
-      var rr = dc_findRow(labels, c.label);
-      if (rr >= 0 && c.value !== '') sh.getRange(rr + 1, col + 1).setValue(dc_cast(c.value));
+      var rr = dc_findRow(labels2, c.label, rs.L.hr + 1);
+      if (rr >= 0 && c.value !== '') sh.getRange(rr + 1, blk2.v + 1).setValue(dc_cast(c.value));
     });
     return [[stamp, '복구', f.tab, f.date, '*', '', '', reason, by]];
   }
@@ -497,13 +593,21 @@ function folder_(parent, name) {
   return it.hasNext() ? it.next() : parent.createFolder(name);
 }
 
+/**
+ * 사진 저장: 드라이브 «사진 폴더 / 탭 / 날짜 항목» 폴더에.
+ * 돌려주는 값: { saved: [{ id, url }], count: 그 폴더의 사진 수, link: 1장이면 그 사진, 2장 이상이면 폴더 주소 }
+ */
 function savePhotos_(tab, date, label, photos) {
-  var folder = folder_(folder_(DriveApp.getRootFolder(), PHOTO_FOLDER), tab);
-  return photos.map(function (p) {
-    var name = date + '_' + label.replace(/[\\/:*?"<>|]/g, '') + '_' + String(p.id).slice(0, 6) + '.jpg';
+  var clean = String(label).replace(/[\\/:*?"<>|]/g, '');
+  var folder = folder_(folder_(folder_(DriveApp.getRootFolder(), PHOTO_FOLDER), tab), date + ' ' + clean);
+  var saved = photos.map(function (p) {
+    var name = date + '_' + clean + '_' + String(p.id).slice(0, 6) + '.jpg';
     var f = folder.createFile(Utilities.newBlob(Utilities.base64Decode(p.data), 'image/jpeg', name));
     return { id: p.id, url: f.getUrl() };
   });
+  var files = [], it = folder.getFiles();
+  while (it.hasNext()) files.push(it.next());
+  return { saved: saved, count: files.length, link: files.length === 1 ? files[0].getUrl() : folder.getUrl() };
 }
 
 /* ───────────── 순수 함수 (앱 개발용 가짜 서버와 공유) ───────────── */
@@ -523,64 +627,196 @@ function dc_normDate(v, fmt, year) {
   return null;
 }
 
-function dc_hasCriteria(header) {
-  return /기준|단위|유형|방식/.test(String(header[1] || ''));
+function dc_str(v) { return String(v === null || v === undefined ? '' : v).trim(); }
+
+/** 제목 칸 비교용: 띄어쓰기를 뺀 글자 */
+function dc_h(v) { return dc_str(v).replace(/\s+/g, ''); }
+
+/** 필수값·사진 칸의 «예» 표시 (Y, O, 예, 필수, ✓ …) */
+function dc_flag(v) { return /^(y|yes|o|예|필수|true|v|✓|✔|●)$/i.test(dc_str(v)); }
+
+/** 새 날짜에 만드는 칸 (두 줄 제목 시트에 날짜 칸이 하나도 없을 때) */
+var DC_SUB_DEFAULT = ['입력값', '특이사항', '사진저장'];
+
+/**
+ * 시트 모양 읽기 — 칸 위치가 아니라 칸 이름으로 찾는다. 열 순서를 바꾸거나 열을 더 넣어도 된다.
+ *
+ *  두 줄 제목 (기본 양식)
+ *    1행:            │    │      │       │        │ 11/11(3칸 합침)          │ 11/12 …
+ *    2행: 번호 │ 점검사항 │ 단위 │ 기준 │ 필수값 지정 │ 입력값 │ 특이사항 │ 사진저장 │ 입력값 …
+ *  한 줄 제목 (예전 양식): 1행 «점검사항 │ 기준 │ 11/11 │ 11/12 …», 날짜마다 1칸
+ *
+ * 돌려주는 값 (행·열 번호는 0부터)
+ *  { hr: 제목 행, dr: 날짜 행, lc: 점검사항 열, cols: { no, unit, crit, req, photo } (없으면 -1),
+ *    def: 날짜 칸이 시작하는 열, two: 두 줄 제목인지,
+ *    blocks: [{ date, start, end, v: 입력값 열, rm: 특이사항 열, ph: 사진 열 }] (열 순서), sub: 새 날짜에 만들 칸 이름 }
+ */
+function dc_layout(grid, fmt, year) {
+  var hr = -1, lc = 0, r, c;
+  for (r = 0; r < Math.min(grid.length, 6) && hr < 0; r++) {
+    var row = grid[r] || [];
+    for (c = 0; c < row.length; c++) {
+      if (/^(점검사항|점검항목|항목)$/.test(dc_h(row[c]))) { hr = r; lc = c; break; }
+    }
+  }
+  if (hr < 0) hr = 0; // 제목이 없으면 1행 제목, A열 점검사항으로 본다
+  var W = 0;
+  grid.forEach(function (row) { if (row && row.length > W) W = row.length; });
+  var head = grid[hr] || [];
+  var L = { hr: hr, dr: hr, lc: lc, cols: { no: -1, unit: -1, crit: -1, req: -1, photo: -1 }, def: W, two: hr > 0, blocks: [], sub: [] };
+  var lastHead = lc, headDates = false, headInput = false;
+  for (c = lc + 1; c < W; c++) {
+    if (dc_h(head[c]) !== '') lastHead = c;
+    if (/^입력/.test(dc_h(head[c]))) headInput = true;
+    else if (dc_normDate(head[c], fmt, year)) headDates = true;
+  }
+  if (L.two && headDates && !headInput) L.two = false; // 맨 위에 제목 줄만 따로 있는 한 줄 제목 시트
+
+  if (L.two) {
+    // 날짜마다 «입력값»으로 시작하는 칸 묶음. 날짜는 바로 윗줄(합친 칸이면 맨 왼쪽 칸)에 있다
+    L.dr = hr - 1;
+    var drow = grid[L.dr] || [];
+    var vcols = [];
+    for (c = lc + 1; c < W; c++) if (/^입력/.test(dc_h(head[c]))) vcols.push(c);
+    L.def = vcols.length ? vcols[0] : lastHead + 1;
+    vcols.forEach(function (v, i) {
+      var bound = i + 1 < vcols.length ? vcols[i + 1] : W;
+      var end = v;
+      while (end + 1 < bound && dc_h(head[end + 1]) !== '') end++;
+      var b = { date: null, start: v, end: end, v: v, rm: -1, ph: -1 };
+      for (var k = v; k <= end; k++) {
+        var h = dc_h(head[k]);
+        if (k > v && b.rm < 0 && /특이|비고|메모/.test(h)) b.rm = k;
+        else if (k > v && b.ph < 0 && /사진/.test(h)) b.ph = k;
+        if (!b.date) b.date = dc_normDate(drow[k], fmt, year);
+      }
+      if (i === vcols.length - 1 || !L.sub.length) L.sub = head.slice(v, end + 1).map(dc_str);
+      if (b.date) L.blocks.push(b); // 날짜가 비어 있는 칸 묶음은 건너뛴다
+    });
+    if (!L.sub.length) L.sub = DC_SUB_DEFAULT.slice();
+  } else {
+    for (c = lc + 1; c < W; c++) {
+      var d = dc_normDate(head[c], fmt, year);
+      if (!d) continue;
+      if (L.def === W) L.def = c;
+      L.blocks.push({ date: d, start: c, end: c, v: c, rm: -1, ph: -1 });
+    }
+    if (L.def === W) L.def = lastHead + 1;
+  }
+
+  for (c = 0; c < L.def; c++) {
+    if (c === lc) continue;
+    var hh = dc_h(head[c]);
+    if (L.cols.no < 0 && /^(번호|순번|no\.?)$/i.test(hh)) L.cols.no = c;
+    else if (L.cols.unit < 0 && /^단위/.test(hh)) L.cols.unit = c;
+    else if (L.cols.crit < 0 && /^(기준|유형|방식)/.test(hh)) L.cols.crit = c;
+    else if (L.cols.photo < 0 && /^사진/.test(hh)) L.cols.photo = c;
+    else if (L.cols.req < 0 && /필수/.test(hh)) L.cols.req = c;
+  }
+  return L;
 }
 
-/** 시트 전체 → 항목·날짜·값 */
-function dc_read(grid, notes, fmt, year) {
-  var header = grid[0] || [];
-  var hasCrit = dc_hasCriteria(header);
-  var dates = [];
-  for (var c = hasCrit ? 2 : 1; c < header.length; c++) {
-    var d = dc_normDate(header[c], fmt, year);
-    if (d) dates.push({ col: c, date: d });
-  }
+/** 그 날짜의 칸 묶음 (없으면 null) */
+function dc_block(L, date) {
+  for (var i = 0; i < L.blocks.length; i++) if (L.blocks[i].date === date) return L.blocks[i];
+  return null;
+}
+
+/** 새 날짜 칸을 넣을 자리: 이 열 바로 뒤 (날짜 순서에 맞게) */
+function dc_insertAfter(L, date) {
+  var after = L.def - 1;
+  L.blocks.forEach(function (b) { if (b.date < date && b.end > after) after = b.end; });
+  return after;
+}
+
+/** 점검사항 열의 글자들 */
+function dc_labels(grid, L) {
+  return grid.map(function (row) { return dc_str((row || [])[L.lc]); });
+}
+
+/** 기준 묶음 글: 기준 + «필수» + «사진» (앱·확정본이 이 글 하나로 항목 설정을 비교한다) */
+function dc_criteria(L, row) {
+  var parts = [];
+  var crit = L.cols.crit >= 0 ? dc_str(row[L.cols.crit]) : '';
+  if (crit) parts.push(crit);
+  if (L.cols.req >= 0 && dc_flag(row[L.cols.req]) && !/필수/.test(crit)) parts.push('필수');
+  if (L.cols.photo >= 0 && dc_flag(row[L.cols.photo]) && !/사진|📷/.test(crit)) parts.push('사진');
+  return parts.join(', ');
+}
+
+/** 기준 묶음 글 → 시트 칸 값 (항목 행을 되살릴 때) */
+function dc_splitCriteria(L, s) {
+  var parts = dc_str(s).split(',').map(dc_str).filter(function (p) { return p; });
+  var req = false, photo = false;
+  var rest = parts.filter(function (p) {
+    if (L.cols.req >= 0 && p === '필수') { req = true; return false; }
+    if (L.cols.photo >= 0 && p === '사진') { photo = true; return false; }
+    return true;
+  });
+  return { crit: rest.join(', '), req: req, photo: photo };
+}
+
+/**
+ * 시트 전체 → 항목·날짜·값
+ *   notes: 칸 메모, links: 칸 링크 (사진저장 칸의 «2» 같은 숫자에 걸린 주소). 없으면 null
+ */
+function dc_read(grid, notes, fmt, year, links) {
+  var L = dc_layout(grid, fmt, year);
   var items = [], inspector = {}, time = {};
-  for (var r = 1; r < grid.length; r++) {
-    var label = String(grid[r][0] === null || grid[r][0] === undefined ? '' : grid[r][0]).trim();
+  for (var r = L.hr + 1; r < grid.length; r++) {
+    var row = grid[r] || [];
+    var label = dc_str(row[L.lc]);
     if (!label) continue;
     var vals = {}, photos = {}, memos = {};
-    for (var i = 0; i < dates.length; i++) {
-      var dc = dates[i];
-      var v = grid[r][dc.col];
+    L.blocks.forEach(function (b) {
+      var v = row[b.v];
       if (v !== '' && v !== null && v !== undefined) {
         if (dc_isDate(v)) v = label === SPECIAL_TIME ? String(v.getHours()) + ':' + dc_pad(v.getMinutes()) : fmt(v);
-        vals[dc.date] = v;
+        vals[b.date] = v;
       }
-      var n = notes && notes[r] && notes[r][dc.col];
-      if (n) {
+      var n = notes && notes[r] && notes[r][b.v];
+      var link = b.ph >= 0 && links && links[r] ? links[r][b.ph] : '';
+      if (link) photos[b.date] = [link];
+      else if (n && b.ph < 0) {
         var urls = String(n).match(/https?:\/\/\S+/g);
-        if (urls) photos[dc.date] = urls;
-        var ms = dc_noteMemos(n);
-        if (ms.length) memos[dc.date] = ms.join(' / ');
+        if (urls) photos[b.date] = urls;
       }
-    }
+      if (b.rm >= 0) {
+        var t = dc_str(row[b.rm]);
+        if (t) memos[b.date] = t;
+      } else if (n) {
+        var ms = dc_noteMemos(n);
+        if (ms.length) memos[b.date] = ms.join(' / ');
+      }
+    });
     if (label === SPECIAL_INSPECTOR) inspector = vals;
     else if (label === SPECIAL_TIME) time = vals;
-    else items.push({ row: r + 1, label: label, criteria: hasCrit ? String(grid[r][1] || '').trim() : '', values: vals, photos: photos, memos: memos });
+    else {
+      var it = { row: r + 1, label: label, criteria: dc_criteria(L, row), values: vals, photos: photos, memos: memos };
+      if (L.cols.unit >= 0) it.unit = dc_str(row[L.cols.unit]);
+      items.push(it);
+    }
   }
-  return { hasCriteria: hasCrit, dates: dates.map(function (d) { return d.date; }), items: items, inspector: inspector, time: time };
+  return { hasCriteria: L.cols.crit >= 0, dates: L.blocks.map(function (b) { return b.date; }), items: items, inspector: inspector, time: time };
 }
 
-/** 그 날짜의 열 위치. 없으면 날짜 순서에 맞게 넣을 위치(insertAfter) */
-function dc_locate(grid, date, fmt, year) {
-  var header = grid[0] || [];
-  var start = dc_hasCriteria(header) ? 2 : 1;
-  var insertAfter = start - 1;
-  for (var c = start; c < header.length; c++) {
-    var d = dc_normDate(header[c], fmt, year);
-    if (!d) continue;
-    if (d === date) return { col: c, insertAfter: c };
-    if (d < date) insertAfter = c;
-  }
-  return { col: null, insertAfter: insertAfter };
-}
-
-function dc_findRow(labels, label) {
-  var want = String(label).trim();
-  for (var i = 1; i < labels.length; i++) if (String(labels[i]).trim() === want) return i;
+/** 점검사항 열에서 그 항목의 행 (from 행부터 찾는다, 기본 1) */
+function dc_findRow(labels, label, from) {
+  var want = dc_str(label);
+  for (var i = from === undefined ? 1 : from; i < labels.length; i++) if (dc_str(labels[i]) === want) return i;
   return -1;
+}
+
+/**
+ * 입력값 칸의 메모 (접어 둔 특이사항·사진 칸을 펼치지 않아도 마우스를 올리면 보이게)
+ * 정정 기록(✎ 로 시작하는 줄)은 지우지 않고 아래에 남긴다.
+ */
+function dc_cellNote(remark, photoCount, old) {
+  var keep = String(old || '').split('\n').filter(function (l) { return l.charAt(0) === '✎'; });
+  var lines = [];
+  if (remark) lines.push('💬 ' + remark);
+  if (photoCount) lines.push('📷 사진 ' + photoCount + '장 (오른쪽 «사진저장» 칸)');
+  return lines.concat(keep).join('\n');
 }
 
 /* ── 승인 목록 (순수 함수) ── */
@@ -946,8 +1182,7 @@ function makeReport_(tabName, month) {
   var src = ss.getSheetByName(tabName);
   if (!src) throw new Error('시트에 "' + tabName + '" 탭이 없습니다');
   var tz = tz_();
-  var rng = src.getDataRange();
-  var data = dc_read(rng.getValues(), rng.getNotes(), fmt_(), Number(month.slice(0, 4)));
+  var data = readSheet_(src, Number(month.slice(0, 4))).data;
   var now = new Date();
   var rep = dc_reportGrid(tabName, data, month, Utilities.formatDate(now, tz, 'yyyy-MM-dd'), Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'));
   var m = rep.meta;
@@ -1067,9 +1302,9 @@ var DC_PAIRS = [
 ];
 var DC_NORMAL = ['o', '정상', '양호', 'ok', '합격', '적합'];
 
-/** 한 행 → { type: number|choice|memo, unit, min, max, bad[], crit } */
-function dc_kind(label, criteria, values) {
-  var unit = dc_splitUnit(label).unit;
+/** 한 행 → { type: number|choice|memo, unit, min, max, bad[], crit }  (unitCol: 단위 칸이 따로 있으면 그 값) */
+function dc_kind(label, criteria, values, unitCol) {
+  var unit = dc_str(unitCol) || dc_splitUnit(label).unit;
   var c = String(criteria || '').replace(/사진|📷/g, '').replace(/필수/g, '').replace(/^[\s,·/]+|[\s,·/]+$/g, '').trim();
   var k = { type: 'memo', unit: unit, min: null, max: null, bad: [], crit: c };
   if (/^(특이사항|비고|메모)$/.test(String(label).trim())) return k;
@@ -1127,7 +1362,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
   var dates = data.dates.filter(function (d) { return d.slice(0, 7) === month; }).sort();
   var items = data.items.map(function (it) {
     var vals = dates.map(function (d) { return it.values[d]; });
-    return { it: it, k: dc_kind(it.label, it.criteria, vals) };
+    return { it: it, k: dc_kind(it.label, it.criteria, vals, it.unit) };
   });
 
   var rows = [], meta = { title: 0, sub: 1, sections: [], headers: [], bad: [], photo: [], links: [], daily: { header: 0, first: 0, count: 0, cols: [] } };

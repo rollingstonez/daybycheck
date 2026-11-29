@@ -152,7 +152,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
       const cleanPhotos = Object.fromEntries(Object.entries(photos).filter(([, v]) => v.length));
       const cleanNotes = Object.fromEntries(
         Object.entries(notes)
-          .filter(([id, v]) => v.trim() && cleanPhotos[id])
+          .filter(([, v]) => v.trim())
           .map(([id, v]) => [id, v.trim()]),
       );
       const snapItems = remarkUsed ? [...items, remark] : items;
@@ -377,6 +377,9 @@ interface RowProps {
 function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, stamp, locked, lockedPhotos, onCorrect, corrections, links, note, onNote }: RowProps) {
   const bad = isAbnormal(item, value);
   const crit = criteriaText(item);
+  // 특이사항: 항목마다 한 줄. 평소엔 «+ 특이사항» 글자만, 사진을 찍었거나 기준을 벗어나면 바로 칸이 열린다
+  const [noteOpen, setNoteOpen] = useState(false);
+  const showNote = item.type !== 'memo' && (noteOpen || !!note || photos.length > 0 || bad);
   // 📷 는 어느 항목에나 항상 있다. 사진이 필요한 항목·기준 벗어난 항목에서만 진하게
   const camStrong = item.photo || item.type === 'photo' || bad || photos.length > 0;
   const wide = item.type === 'memo' || (item.type === 'choice' && ((item.options?.length ?? 0) > 2 || (item.options ?? []).some((o) => o.length > 4)));
@@ -397,14 +400,23 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
           {item.label}
           {item.required && <span className="req">*</span>}
           {crit && <div className="ri-crit">{crit}</div>}
+          {item.type !== 'memo' && !showNote && (
+            <button className="ri-add-note" onClick={() => setNoteOpen(true)}>+ 특이사항</button>
+          )}
         </div>
         {item.type === 'number' && <div className="ri-unit">{item.unit ? `(${item.unit})` : ''}</div>}
         {!wide && item.type !== 'photo' && (locked ? lockedView : <ItemInput item={item} value={value} onChange={onChange} />)}
         <PhotoButton ids={photos} onChange={onPhotos} recordId={recordId} stamp={stamp} highlight={!!item.photo && photos.length === 0} dim={!camStrong} />
       </div>
       {wide && (locked ? <div className="ri-locked-row">{lockedView}</div> : <ItemInput item={item} value={value} onChange={onChange} />)}
-      {photos.length > 0 && item.type !== 'memo' && (
-        <input className="ri-in ri-memo ri-note" value={note} onChange={(e) => onNote(e.target.value)} placeholder="무엇이 이상한가요? (선택)" />
+      {showNote && (
+        <input
+          className="ri-in ri-memo ri-note"
+          value={note}
+          autoFocus={noteOpen && !note}
+          onChange={(e) => onNote(e.target.value)}
+          placeholder={bad || photos.length > 0 ? '특이사항: 무엇이 이상한가요? (선택)' : '특이사항 (선택)'}
+        />
       )}
       {corrections.map((c, i) => (
         <div key={i} className="ri-corr">
@@ -417,7 +429,7 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
             <PhotoThumb key={id} id={id} onRemove={lockedPhotos.has(id) ? undefined : () => onPhotos(photos.filter((x) => x !== id))} />
           ))}
           {photos.length === 0 && links.map((u, k) => (
-            <a key={u} className="small" href={u} target="_blank" rel="noreferrer">📷 사진 {k + 1}</a>
+            <a key={u} className="small" href={u} target="_blank" rel="noreferrer">📷 사진{links.length > 1 ? ' ' + (k + 1) : ' 보기'}</a>
           ))}
         </div>
       )}

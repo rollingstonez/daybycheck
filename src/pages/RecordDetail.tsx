@@ -38,10 +38,11 @@ export default function RecordDetail({ id }: { id: string }) {
                   <div className="photos sm">{r.photos![item.id].map((p) => <PhotoThumb key={p} id={p} />)}</div>
                 )}
                 {!r.photos?.[item.id]?.length && (r.photoLinks?.[item.id] ?? []).map((u, k) => (
-                  <div key={u}><a href={u} target="_blank" rel="noreferrer" className="small">📷 사진 {k + 1}</a></div>
+                  <div key={u}><a href={u} target="_blank" rel="noreferrer" className="small">📷 사진{(r.photoLinks?.[item.id]?.length ?? 0) > 1 ? ' ' + (k + 1) : ' 보기'}</a></div>
                 ))}
                 {bad && ' ⚠'}
               </div>
+              {r.photoNotes?.[item.id] && <div className="small kv-corr">💬 {r.photoNotes[item.id]}</div>}
               {(r.corrections ?? []).filter((c) => c.itemId === item.id).map((c, i) => (
                 <div key={i} className="ri-corr kv-corr">
                   ✎ 정정 {formatValue(item, c.from) || '—'} → <b>{formatValue(item, c.to)}</b> · 사유: {c.reason} · {c.by} · {c.at}

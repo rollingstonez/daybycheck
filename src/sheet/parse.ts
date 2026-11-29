@@ -6,9 +6,12 @@ export interface SheetItem {
   label: string;
   criteria: string;
   values: Record<string, string | number>;
+  /** 사진 링크 (날짜별). 새 양식은 «사진저장» 칸의 링크 하나 (1장이면 사진, 2장 이상이면 폴더) */
   photos: Record<string, string[]>;
-  /** 사진 메모에 적힌 설명 (날짜별) */
+  /** 특이사항 (날짜별). 새 양식은 «특이사항» 칸, 예전 양식은 사진 메모의 설명 */
   memos?: Record<string, string>;
+  /** «단위» 칸 (새 양식). 없으면 점검사항 글자의 괄호에서 읽는다: "오일 (ml)" */
+  unit?: string;
 }
 
 /** 사진·메모를 모으는 행 이름. 시트에 없으면 첫 «이상 발견» 저장 때 자동으로 생긴다 */
@@ -66,11 +69,19 @@ const isNumeric = (v: unknown) => typeof v === 'number' || (typeof v === 'string
 export const sheetItemId = (tab: string, label: string) => `s:${tab}:${label}`;
 
 /** 시트 한 행 → 앱 입력 항목 */
+const trimSep = (s: string) => s.replace(/^[\s,·/]+|[\s,·/]+$/g, '').trim();
+
+/**
+ * 시트 한 행 → 앱 입력 항목.
+ * criteria 는 «기준, 필수, 사진» 묶음 글 (시트 스크립트가 기준·필수값 지정·사진 필수 칸을 합쳐 보낸다)
+ */
 export function toCheckItem(tab: string, si: SheetItem): CheckItem {
-  const { name, unit } = splitUnit(si.label);
+  const split = splitUnit(si.label);
+  const name = si.unit !== undefined ? si.label.trim() : split.name;
+  const unit = si.unit !== undefined ? si.unit.trim() || undefined : split.unit;
   const rawCrit = si.criteria ?? '';
   const photo = /사진|📷/.test(rawCrit);
-  const crit = rawCrit.replace(/사진|📷/g, '').replace(/^[\s,·/]+|[\s,·/]+$/g, '').trim();
+  const crit = trimSep(rawCrit.replace(/사진|📷/g, ''));
   const base: CheckItem = {
     id: sheetItemId(tab, si.label),
     label: name,
@@ -81,7 +92,7 @@ export function toCheckItem(tab: string, si: SheetItem): CheckItem {
     sheetLabel: si.label,
     sheetCriteria: rawCrit,
   };
-  const c = crit.replace(/필수/g, '').trim();
+  const c = trimSep(crit.replace(/필수/g, '').replace(/\s*,\s*,\s*/g, ', '));
   if (/^(특이사항|비고|메모)$/.test(si.label.trim())) return base;
 
   // 1) 기준에 선택지 (on/off, up/down, 양호/보통/불량)

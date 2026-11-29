@@ -403,8 +403,8 @@ async function pushRecord(cfg: SheetConfig, rec: InspectionRecord, target: { tab
       const p = await db.photos.get(pid);
       if (p && !p.uploadedUrl) photos.push({ id: p.id, data: await blobToBase64(p.blob), thumb: await thumbBase64(p.blob) });
     }
-    // 사진 설명: 사진 칸이면 사진 설명, 메모 항목이면 그 글 자체
-    const note = rec.photoNotes?.[it.id] ?? (it.type === 'memo' && typeof v === 'string' ? v : '');
+    // 항목별 특이사항 → 시트의 그날 «특이사항» 칸 (예전 한 줄 양식이면 사진 메모의 설명)
+    const note = rec.photoNotes?.[it.id] ?? '';
     entries.push({ label: it.sheetLabel, value: v === undefined || v === null ? '' : v, photos, note });
   }
   const r = await call<{ missing: string[]; photos: { id: string; url: string }[]; locked?: string[] }>(cfg, {
