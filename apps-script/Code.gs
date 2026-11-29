@@ -137,6 +137,7 @@ function read_(b) {
   var ss = SpreadsheetApp.getActive();
   var firstTime = !ss.getSheetByName(APPROVED_TAB); // 처음 연결할 때는 전체를 읽어 확정본을 만든다
   var tabs = readTabs_(ss, firstTime ? null : (b && b.recent) || null);
+  try { flagMissing_(ss, tabs); } catch (e) { /* 표시는 보조 — 읽기는 계속 */ }
   return { ok: true, name: ss.getName(), tabs: tabs, approved: approved_(ss, tabs), pinRequired: !!ADMIN_PIN, corrections: readCorrections_(ss), actions: readActions_(ss) };
 }
 
@@ -539,6 +540,53 @@ function recordBad_(info) {
     return 'done';
   }
   return f.status === ST_DONE ? 'done' : 'bad';
+}
+
+/**
+ * 기준을 벗어났는데 아직 _조치기록 에 없는 값(이 기능 전에 저장했거나 시트에서 직접 입력한 값)을 찾아
+ * «조치 필요»로 올리고 칸을 빨갛게 한다. 동기화(읽기) 때마다 확인하며, 이미 올라간 것은 건너뛴다.
+ */
+function flagMissing_(ss, tabs) {
+  var todo = [];
+  var have = {};
+  readActions_(ss).forEach(function (a) { have[a.tab + dc_SEP + a.date + dc_SEP + a.label] = true; });
+  tabs.forEach(function (t) {
+    if (t.lite || !t.items) return;
+    t.items.forEach(function (it) {
+      var k = dc_itemKind(it);
+      Object.keys(it.values).forEach(function (date) {
+        if (!dc_isBad(k, it.values[date]) || have[t.tab + dc_SEP + date + dc_SEP + it.label]) return;
+        todo.push({ tab: t.tab, date: date, it: it, k: k });
+      });
+    });
+  });
+  if (!todo.length) return;
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    var stamp = stamp_();
+    var byTab = {};
+    todo.forEach(function (x) { (byTab[x.tab] = byTab[x.tab] || []).push(x); });
+    Object.keys(byTab).forEach(function (tab) {
+      var sh = ss.getSheetByName(tab);
+      if (!sh) return;
+      var rs = readSheet_(sh, Number(byTab[tab][0].date.slice(0, 4)));
+      var labels = dc_labels(rs.grid, rs.L);
+      byTab[tab].forEach(function (x) {
+        var blk = dc_block(rs.L, x.date);
+        var r = dc_findRow(labels, x.it.label, rs.L.hr + 1);
+        if (!blk || r < 0) return;
+        var remark = blk.rm >= 0 ? dc_str(rs.grid[r][blk.rm]) : (x.it.memos && x.it.memos[x.date]) || '';
+        var st = recordBad_({ tab: tab, date: x.date, no: x.it.no, label: x.it.label, value: x.it.values[x.date], crit: x.k.crit, remark: remark, inspector: '', stamp: stamp });
+        var cell = sh.getRange(r + 1, blk.v + 1);
+        var photoCount = blk.ph >= 0 ? Number(rs.grid[r][blk.ph]) || 0 : 0;
+        paintValue_(cell, st, photoCount > 0 || !!(x.it.photos && x.it.photos[x.date]));
+        if (blk.rm >= 0) cell.setNote(dc_cellNote(remark, photoCount, cell.getNote(), x.k.crit || true, ''));
+      });
+    });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
