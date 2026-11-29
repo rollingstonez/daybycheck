@@ -121,6 +121,13 @@ export function toCheckItem(tab: string, si: SheetItem): CheckItem {
     return { ...base, type: 'number', cumulative: true, ...(r ?? {}) };
   }
 
+  // 0-1) 선택지 + 정상 여러 개: «양호/보통/불량; 정상: 양호, 보통»
+  const nm = c.match(/^(.+?)\s*[;；]\s*정상\s*[:：]\s*(.+)$/);
+  if (nm) {
+    const options = nm[1].split('/').map((s) => s.trim()).filter(Boolean);
+    const ok = nm[2].split(/[,/·]/).map((s) => s.trim()).filter(Boolean);
+    return { ...base, type: 'choice', options, badOptions: options.filter((o) => !ok.includes(o) && !isNA(o)) };
+  }
   // 1) 기준에 선택지 (on/off, up/down, 양호/보통/불량)
   if (c && c.includes('/') && !parseRange(c)) {
     const options = c.split('/').map((s) => s.trim()).filter(Boolean);

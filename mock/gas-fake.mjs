@@ -91,6 +91,9 @@ class Sheet {
   insertColumnAfter(c) { return this.insertColumnsAfter(c, 1); }
   insertColumnBefore(c) { this.shiftCols(c, 1); return this; }
   deleteColumn(c) { return this.deleteColumns(c, 1); }
+  insertRowAfter(r) { return this.insertRowBefore(r + 1); }
+  setActiveRange(rg) { this.activeRange = rg; this.ss.active = this; return rg; }
+  getActiveRange() { return this.activeRange ?? this.getRange(1, 1); }
   deleteColumns(c, n) {
     for (const arr of [this.v, this.n, this.l, this.bg, this.f, this.fc]) arr.forEach((row) => row && row.splice(c - 1, n));
     this.depth.splice(c, n);
@@ -217,6 +220,7 @@ class Spreadsheet {
   }
   deleteSheet(s) { this.list = this.list.filter((x) => x !== s); }
   toast() {}
+  getActiveSheet() { return this.active ?? this.list[0]; }
   setActiveSheet(s) { this.active = s; return s; }
   moveActiveSheet(pos) {
     if (!this.active) return;
@@ -264,6 +268,7 @@ export function makeGas({ photoDir, base, name = '가짜 시트 (개발용)' }) 
     SpreadsheetApp: {
       getActive: () => ss,
       getActiveSpreadsheet: () => ss,
+      getActiveSheet: () => ss.getActiveSheet(),
       ProtectionType: { RANGE: 'RANGE', SHEET: 'SHEET' },
       GroupControlTogglePosition: { BEFORE: 'BEFORE', AFTER: 'AFTER' },
       newRichTextValue() {

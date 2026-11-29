@@ -1114,6 +1114,55 @@ function dc_no(v) {
 
 function dc_flag(v) { return /^(y|yes|o|예|필수|true|v|✓|✔|●)$/i.test(dc_str(v)); }
 
+/** 날짜 칸 묶음의 첫 칸 제목 («입력값», 예전 시트는 «입력») */
+function dc_isValueHead(v) { var h = dc_h(v); return h === '입력값' || h === '입력'; }
+
+/** «입력방식» 칸에서 고를 수 있는 것 (시트에서 칸을 누르면 펼쳐지는 목록) */
+var DC_TYPES = ['숫자', '선택', '여러 개 선택', '점수', '날짜', '누적 숫자', 'QR', '서명', '메모', '사진'];
+
+/** 쉼표·줄바꿈·빗금으로 나눈 값들 */
+function dc_list(s) { return dc_str(s).split(/[,\n\/·]/).map(dc_str).filter(function (x) { return x; }); }
+
+/**
+ * 시트의 «입력방식 · 선택값 · 정상 기준» 칸 → 기준 묶음 글 (앱·스크립트가 읽는 한 가지 글)
+ *   숫자 · 100~150 → «100~150»          선택 · on, off · on → «on/off»
+ *   점수 · 1,2,3,4,5 · 3 이상 → «1~5점, 3 이상»   여러 개 선택 · 누수, 파손 → «복수: 누수/파손»
+ *   날짜 · 30일 전 경고 → «기한 30일»   누적 숫자 · 사용량 500 이하 → «누적, 사용량 500 이하»
+ *   QR · PUMP-01 → «QR: PUMP-01»      서명 → «서명»      메모 → «»
+ */
+function dc_buildCrit(type, vals, crit) {
+  var t = dc_h(type).toLowerCase(), v = dc_list(vals);
+  if (t === '숫자') return crit;
+  if (t === '누적숫자') return '누적' + (crit ? ', ' + crit : '');
+  if (t === '점수') {
+    var nums = v.map(dc_num).filter(function (n) { return n !== null; });
+    var from = nums.length ? Math.min.apply(null, nums) : 1, to = nums.length ? Math.max.apply(null, nums) : 5;
+    return from + '~' + to + '점' + (crit ? ', ' + crit : '');
+  }
+  if (t === '날짜') {
+    var dm = crit.match(/(\d+)\s*일/);
+    if (dm) return '기한 ' + dm[1] + '일';
+    return /기한|경고|만료|유효/.test(crit) ? '기한' : '날짜';
+  }
+  if (t === '여러개선택') return '복수: ' + v.filter(function (o) { return !dc_isNA(o); }).join('/');
+  if (t === 'qr') return 'QR' + ((crit || v[0]) ? ': ' + (crit || v[0]) : '');
+  if (t === '서명') return '서명';
+  if (t === '메모') return '';
+  if (t === '사진') return '사진';
+  if (t === '선택') {
+    if (!v.length) return crit;
+    var normal = dc_list(crit).filter(function (o) { return v.indexOf(o) >= 0; });
+    if (!normal.length) normal = [v[0]];
+    var real = normal.filter(function (o) { return !dc_isNA(o); });
+    if (real.length <= 1) {
+      var first = real[0] || v[0];
+      return [first].concat(v.filter(function (o) { return o !== first; })).join('/');
+    }
+    return v.join('/') + '; 정상: ' + normal.join(', ');
+  }
+  return crit;
+}
+
 /** 새 날짜에 만드는 칸 (두 줄 제목 시트에 날짜 칸이 하나도 없을 때) */
 var DC_SUB_DEFAULT = ['입력값', '특이사항', '사진저장'];
 
@@ -1142,11 +1191,11 @@ function dc_layout(grid, fmt, year) {
   var W = 0;
   grid.forEach(function (row) { if (row && row.length > W) W = row.length; });
   var head = grid[hr] || [];
-  var L = { hr: hr, dr: hr, lc: lc, cols: { no: -1, unit: -1, crit: -1, req: -1, photo: -1 }, def: W, two: hr > 0, blocks: [], sub: [] };
+  var L = { hr: hr, dr: hr, lc: lc, cols: { no: -1, unit: -1, crit: -1, req: -1, photo: -1, type: -1, vals: -1 }, def: W, two: hr > 0, blocks: [], sub: [] };
   var lastHead = lc, headDates = false, headInput = false;
   for (c = lc + 1; c < W; c++) {
     if (dc_h(head[c]) !== '') lastHead = c;
-    if (/^입력/.test(dc_h(head[c]))) headInput = true;
+    if (dc_isValueHead(head[c])) headInput = true;
     else if (dc_normDate(head[c], fmt, year)) headDates = true;
   }
   if (L.two && headDates && !headInput) L.two = false; // 맨 위에 제목 줄만 따로 있는 한 줄 제목 시트
@@ -1156,7 +1205,7 @@ function dc_layout(grid, fmt, year) {
     L.dr = hr - 1;
     var drow = grid[L.dr] || [];
     var vcols = [];
-    for (c = lc + 1; c < W; c++) if (/^입력/.test(dc_h(head[c]))) vcols.push(c);
+    for (c = lc + 1; c < W; c++) if (dc_isValueHead(head[c])) vcols.push(c);
     L.def = vcols.length ? vcols[0] : lastHead + 1;
     vcols.forEach(function (v, i) {
       var bound = i + 1 < vcols.length ? vcols[i + 1] : W;
@@ -1188,7 +1237,9 @@ function dc_layout(grid, fmt, year) {
     var hh = dc_h(head[c]);
     if (L.cols.no < 0 && /^(번호|순번|no\.?)$/i.test(hh)) L.cols.no = c;
     else if (L.cols.unit < 0 && /^단위/.test(hh)) L.cols.unit = c;
-    else if (L.cols.crit < 0 && /^(기준|유형|방식)/.test(hh)) L.cols.crit = c;
+    else if (L.cols.type < 0 && /^(입력방식|입력형식|방식|유형)$/.test(hh)) L.cols.type = c;
+    else if (L.cols.vals < 0 && /^(선택값|선택지|입력항목|보기)$/.test(hh)) L.cols.vals = c;
+    else if (L.cols.crit < 0 && (/^기준/.test(hh) || /기준$/.test(hh))) L.cols.crit = c;
     else if (L.cols.photo < 0 && /^사진/.test(hh)) L.cols.photo = c;
     else if (L.cols.req < 0 && /필수/.test(hh)) L.cols.req = c;
   }
@@ -1217,6 +1268,12 @@ function dc_labels(grid, L) {
 function dc_criteria(L, row) {
   var parts = [];
   var crit = L.cols.crit >= 0 ? dc_str(row[L.cols.crit]) : '';
+  var type = L.cols.type >= 0 ? dc_str(row[L.cols.type]) : '';
+  if (type) {
+    var wantPhoto = /사진|📷/.test(crit) && dc_h(type) !== '사진';
+    crit = dc_buildCrit(type, L.cols.vals >= 0 ? dc_str(row[L.cols.vals]) : '', crit.replace(/,?\s*(사진|📷)\s*/g, ' ').trim());
+    if (wantPhoto && !/사진/.test(crit)) crit = crit ? crit + ', 사진' : '사진';
+  }
   if (crit) parts.push(crit);
   if (L.cols.req >= 0 && dc_flag(row[L.cols.req]) && !/필수/.test(crit)) parts.push('필수');
   if (L.cols.photo >= 0 && dc_flag(row[L.cols.photo]) && !/사진|📷/.test(crit)) parts.push('사진');
@@ -1581,11 +1638,252 @@ function dc_sameStructure(rows, tab, items) {
   });
 }
 
+/* ───────────── 항목 설정 (시트 메뉴 › DayByCheck › 항목 설정) ───────────── */
+
+/** 정상 기준 범위 글: 최소·최대 → «100~150», «40 이상», «95 이하» */
+function dc_rangeText(min, max) {
+  var a = dc_str(min), b = dc_str(max);
+  if (a !== '' && b !== '') return a + '~' + b;
+  if (a !== '') return a + ' 이상';
+  if (b !== '') return b + ' 이하';
+  return '';
+}
+
+/**
+ * 예전 «기준» 한 칸 → 새 칸 (입력방식 · 선택값 · 정상 기준). 바꿀 것이 없으면 null
+ *  crit: 그 줄의 기준 칸 글, k: dc_kind 결과
+ */
+function dc_splitToColumns(label, crit, k) {
+  crit = dc_str(crit);
+  var plain = crit.replace(/필수/g, '').replace(/^[\s,·]+|[\s,·]+$/g, '').trim();
+  if (/^(특이사항|비고|메모)$/.test(dc_str(label))) return { type: '메모', vals: '', crit: '' };
+  if (k.type === 'sign') return { type: '서명', vals: '', crit: '' };
+  if (k.type === 'qr') return { type: 'QR', vals: k.opts[0] || '', crit: k.opts[0] || '' };
+  if (k.type === 'multi') return { type: '여러 개 선택', vals: k.opts.join(', '), crit: '' };
+  if (k.type === 'scale') {
+    var all = [];
+    for (var n = k.from; n <= k.to; n++) all.push(n);
+    return { type: '점수', vals: all.join(', '), crit: dc_rangeText(k.min === null ? '' : k.min, k.max === null ? '' : k.max) };
+  }
+  if (k.type === 'date') return { type: '날짜', vals: '', crit: k.due === null ? '' : k.due ? k.due + '일 전 경고' : '기한 지나면 경고' };
+  if (k.type === 'number' && k.cum) return { type: '누적 숫자', vals: '', crit: plain.replace(/누적/, '').replace(/^[\s,·]+/, '').trim() };
+  if (k.type === 'number') return { type: '숫자', vals: '', crit: plain };
+  if (k.type === 'choice' && k.opts.length) {
+    var ok = k.opts.filter(function (o) { return k.bad.indexOf(o) < 0 && !dc_isNA(o); });
+    return { type: '선택', vals: k.opts.join(', '), crit: ok.join(', ') };
+  }
+  if (!plain) return { type: '메모', vals: '', crit: '' };
+  return null; // 알 수 없는 기준은 그대로 둔다
+}
+
+/**
+ * 점검표 탭에 «입력방식»·«선택값» 칸을 만들고, 예전 «기준» 칸의 글을 새 칸으로 옮긴다.
+ * 옮긴 뒤에도 앱이 읽는 기준 묶음 글은 같으므로 «변경 확인»이 다시 뜨지 않는다.
+ * 돌려주는 값: { moved, kept: 그대로 둔 항목 이름들 }
+ */
+function setupColumns_(sh) {
+  var rs = readSheet_(sh);
+  var L = rs.L;
+  var moved = 0, kept = [];
+  if (L.cols.type < 0 || L.cols.vals < 0) {
+    var after = (L.cols.unit >= 0 ? L.cols.unit : L.lc) + 1; // 1부터: 단위 칸 뒤
+    var before = rs.grid.map(function (row) { return dc_criteria(L, row || []); });
+    sh.insertColumnsAfter(after, 2);
+    sh.getRange(L.hr + 1, after + 1, 1, 2).setValues([['입력방식', '선택값']]).setFontWeight('bold');
+    rs = readSheet_(sh);
+    L = rs.L;
+    if (L.cols.crit >= 0) sh.getRange(L.hr + 1, L.cols.crit + 1).setValue('정상 기준').setFontWeight('bold');
+    for (var r = L.hr + 1; r < rs.grid.length; r++) {
+      var row = rs.grid[r] || [];
+      var label = dc_str(row[L.lc]);
+      if (!label || label === SPECIAL_INSPECTOR || label === SPECIAL_TIME || label === SPECIAL_LOC) continue;
+      var crit = L.cols.crit >= 0 ? dc_str(row[L.cols.crit]) : '';
+      var it = null;
+      rs.data.items.forEach(function (x) { if (x.row === r + 1) it = x; });
+      var k = dc_kind(label, crit, it ? Object.keys(it.values).map(function (d) { return it.values[d]; }) : [], L.cols.unit >= 0 ? row[L.cols.unit] : '');
+      var nc = dc_splitToColumns(label, crit, k);
+      if (!nc) { kept.push(label); continue; }
+      var test = row.slice();
+      test[L.cols.type] = nc.type; test[L.cols.vals] = nc.vals;
+      if (L.cols.crit >= 0) test[L.cols.crit] = nc.crit;
+      if (dc_criteria(L, test) !== before[r]) { kept.push(label); continue; } // 옮기면 뜻이 달라지는 것은 그대로
+      sh.getRange(r + 1, L.cols.type + 1, 1, 2).setValues([[nc.type, nc.vals]]);
+      if (L.cols.crit >= 0) sh.getRange(r + 1, L.cols.crit + 1).setNumberFormat('@').setValue(nc.crit);
+      moved++;
+    }
+  }
+  typeDropdown_(sh, L);
+  return { moved: moved, kept: kept };
+}
+
+/** «입력방식» 칸: 누르면 펼쳐지는 목록 */
+function typeDropdown_(sh, L) {
+  if (L.cols.type < 0 || sh.getMaxRows() <= L.hr + 1) return;
+  var rule = SpreadsheetApp.newDataValidation().requireValueInList(DC_TYPES, true).setAllowInvalid(false)
+    .setHelpText('입력 방식을 고르세요. 자세한 설정은 메뉴 DayByCheck › 항목 설정').build();
+  sh.getRange(L.hr + 2, L.cols.type + 1, sh.getMaxRows() - L.hr - 1, 1).setDataValidation(rule);
+}
+
+function menuSetupColumns() {
+  var sh = SpreadsheetApp.getActiveSheet();
+  if (sh.getName().charAt(0) === '_') return SpreadsheetApp.getUi().alert('점검표 탭을 연 뒤 다시 실행하세요.');
+  var res = setupColumns_(sh);
+  SpreadsheetApp.getUi().alert('«입력방식»·«선택값» 칸을 준비했습니다.\n옮긴 항목 ' + res.moved + '개' + (res.kept.length ? '\n그대로 둔 항목: ' + res.kept.join(', ') + ' (항목 설정에서 직접 정하세요)' : ''));
+}
+
+function menuItemPanel() {
+  var html = HtmlService.createHtmlOutput(ITEM_PANEL_HTML).setTitle('DayByCheck · 항목 설정');
+  SpreadsheetApp.getUi().showSidebar(html);
+}
+
+/** 항목 설정 창: 지금 선택한 줄(또는 row 줄)의 설정 */
+function panelLoad(row) {
+  var sh = SpreadsheetApp.getActiveSheet();
+  if (sh.getName().charAt(0) === '_') return { error: '점검표 탭(예: 설비점검 2026-11)을 열고 항목 줄을 선택하세요.' };
+  var rs = readSheet_(sh);
+  if (rs.L.cols.type < 0 || rs.L.cols.vals < 0) { setupColumns_(sh); rs = readSheet_(sh); }
+  var L = rs.L;
+  var r = row || sh.getActiveRange().getRow();
+  var first = L.hr + 2;
+  var labels = dc_labels(rs.grid, L);
+  var specialAt = dc_findRow(labels, SPECIAL_INSPECTOR, L.hr + 1);
+  var last = specialAt >= 0 ? specialAt : rs.grid.length; // 점검자 행 앞까지가 항목
+  if (r < first || r > last) r = first;
+  var g = rs.grid[r - 1] || [];
+  var get = function (c) { return c >= 0 ? dc_str(g[c]) : ''; };
+  return {
+    tab: sh.getName(), row: r, first: first, last: last,
+    no: L.cols.no >= 0 ? dc_no(g[L.cols.no]) : '', label: get(L.lc), unit: get(L.cols.unit),
+    type: get(L.cols.type), vals: get(L.cols.vals), crit: get(L.cols.crit),
+    req: L.cols.req >= 0 && dc_flag(g[L.cols.req]),
+    photo: L.cols.photo >= 0 ? dc_flag(g[L.cols.photo]) : /사진|📷/.test(get(L.cols.crit)), // «사진 필수» 칸이 없으면 기준 글의 «사진»
+    hasPhoto: true, hasReq: L.cols.req >= 0, types: DC_TYPES,
+  };
+}
+
+/** 항목 설정 저장 (o.row 줄). o.insert 면 그 줄 아래에 새 줄을 만든다 */
+function panelSave(o) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(o.tab);
+  if (!sh) throw new Error('탭을 찾을 수 없습니다: ' + o.tab);
+  var rs = readSheet_(sh);
+  var L = rs.L;
+  var r = Number(o.row);
+  if (o.insert) {
+    sh.insertRowAfter(r);
+    r = r + 1;
+  }
+  if (!dc_str(o.label)) throw new Error('점검사항(항목 이름)을 적어 주세요');
+  var set = function (c, v) { if (c >= 0) sh.getRange(r, c + 1).setNumberFormat('@').setValue(v === undefined || v === null ? '' : v); };
+  if (L.cols.no >= 0) sh.getRange(r, L.cols.no + 1).setValue(o.no === '' ? '' : isNaN(Number(o.no)) ? o.no : Number(o.no));
+  set(L.lc, dc_str(o.label));
+  set(L.cols.unit, dc_str(o.unit));
+  if (L.cols.type >= 0) sh.getRange(r, L.cols.type + 1).setValue(o.type || '');
+  set(L.cols.vals, dc_str(o.vals));
+  var crit = dc_str(o.crit).replace(/,?\s*사진\s*$/, '');
+  if (L.cols.photo < 0 && o.photo && o.type !== '사진') crit = crit ? crit + ', 사진' : '사진'; // «사진 필수» 칸이 없는 시트
+  set(L.cols.crit, crit);
+  set(L.cols.req, o.req ? 'Y' : 'N');
+  set(L.cols.photo, o.photo ? 'Y' : 'N');
+  sh.setActiveRange(sh.getRange(r, L.lc + 1));
+  return panelLoad(r);
+}
+
+/** 앞뒤 항목으로 옮기기 */
+function panelMove(row, delta) {
+  var sh = SpreadsheetApp.getActiveSheet();
+  var cur = panelLoad(row);
+  if (cur.error) return cur;
+  var r = Math.min(cur.last, Math.max(cur.first, Number(row) + delta));
+  sh.setActiveRange(sh.getRange(r, 1));
+  return panelLoad(r);
+}
+
+var ITEM_PANEL_HTML = `<!doctype html><html><head><base target="_top"><meta charset="utf-8">
+<style>
+body{font:14px/1.45 -apple-system,'Malgun Gothic',sans-serif;margin:0;padding:12px;color:#202124}
+h3{margin:4px 0 6px;font-size:15px}.muted{color:#5f6368;font-size:12px}
+.steps{background:#e8f0fe;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px}
+.steps ol{margin:4px 0 0 18px;padding:0}
+label{display:block;margin:9px 0 3px;font-weight:600}
+input[type=text],select,textarea{width:100%;box-sizing:border-box;padding:7px;border:1px solid #dadce0;border-radius:6px;font:inherit}
+textarea{min-height:54px}.row{display:flex;gap:8px}.row>*{flex:1}
+.chips label{display:inline-flex;align-items:center;gap:4px;font-weight:400;margin:3px 8px 3px 0}
+.hint{background:#f8f9fa;border-left:3px solid #1a73e8;padding:6px 8px;margin-top:6px;font-size:12px;color:#3c4043}
+.btns{display:flex;gap:6px;margin-top:14px}button{flex:1;padding:9px;border:1px solid #dadce0;border-radius:6px;background:#fff;font:inherit;cursor:pointer}
+button.primary{background:#1a73e8;border-color:#1a73e8;color:#fff;font-weight:700}.msg{margin-top:10px;font-size:12px}
+.ok{color:#137333}.err{color:#c5221f}.head{display:flex;justify-content:space-between;align-items:center}
+.hide{display:none}
+</style></head><body>
+<div class="steps"><b>시트가 기준입니다</b><ol>
+<li>여기서 항목의 <b>입력 방식·선택값·정상 기준</b>을 정하고 저장</li>
+<li>앱에서 <b>동기화</b> → ⚙ 설정의 <b>«변경 확인»</b>에서 승인</li>
+<li>현장에서 앱으로 입력 → 이 시트에 자동 기록</li></ol></div>
+<div class="head"><h3 id="title">항목</h3><span class="muted" id="where"></span></div>
+<div id="form">
+<div class="row"><div style="flex:0 0 64px"><label>번호</label><input type="text" id="no"></div><div><label>점검사항</label><input type="text" id="label"></div></div>
+<label>입력 방식</label><select id="type"></select>
+<div class="hint" id="typeHint"></div>
+<div id="valsBox"><label id="valsLabel">선택값</label><textarea id="vals" placeholder="쉼표로 구분 (예: 이상없음, 누수, 파손)"></textarea></div>
+<div id="unitBox"><label>단위</label><input type="text" id="unit" placeholder="예: ml, ℃, kWh, 개"></div>
+<div id="rangeBox"><label id="rangeLabel">정상 범위</label><div class="row"><input type="text" id="min" placeholder="최소 (예: 100)"><input type="text" id="max" placeholder="최대 (예: 150)"></div>
+<div class="muted">비워 두면 그쪽은 제한 없음. 범위를 벗어나면 앱·시트에서 빨강(조치 필요)</div></div>
+<div id="okBox"><label>정상인 값 (체크)</label><div class="chips" id="okList"></div><div class="muted">체크하지 않은 값을 고르면 빨강(조치 필요). «해당없음»은 이상으로 세지 않습니다.</div></div>
+<div id="dueBox"><label>며칠 전부터 경고</label><input type="text" id="due" placeholder="예: 30 (비우면 판정 없음, 0이면 지났을 때만)"></div>
+<div id="qrBox"><label>맞아야 하는 QR 내용</label><input type="text" id="qr" placeholder="예: PUMP-01 (설비에 붙일 QR의 글자)"></div>
+<div class="chips" style="margin-top:10px"><label id="reqL"><input type="checkbox" id="req"> 필수 입력</label><label id="photoL"><input type="checkbox" id="photo"> 사진 필수</label></div>
+<div class="btns"><button onclick="move(-1)">◀ 이전</button><button class="primary" onclick="save(false)">저장</button><button onclick="move(1)">다음 ▶</button></div>
+<div class="btns"><button onclick="save(true)">＋ 이 아래에 새 항목 추가</button></div>
+</div>
+<div class="msg" id="msg"></div>
+<script>
+var cur=null;
+var HINT={'숫자':'계기 숫자를 입력합니다. 정상 범위를 벗어나면 빨강.','선택':'버튼 중 하나를 고릅니다 (예: on, off / 양호, 주의, 위험, 해당없음).','여러 개 선택':'해당하는 것을 모두 고릅니다 (예: 누수, 파손, 오염). 하나라도 고르면 빨강, 앱에 «이상 없음» 버튼이 함께 나옵니다.','점수':'점수 버튼을 누릅니다 (예: 1, 2, 3, 4, 5). 정상 범위보다 낮으면 빨강.','날짜':'날짜를 고릅니다 (예: 소화기 충압기한). 경고 일수를 적으면 그 안으로 다가올 때 빨강.','누적 숫자':'계량기처럼 계속 늘어나는 숫자. 지난 값과의 차이(사용량)를 자동 계산해 범위를 벗어나면 빨강.','QR':'설비에 붙인 QR을 스캔합니다. 다른 QR이면 빨강 (현장에 갔는지 확인).','서명':'점검자·확인자가 손가락으로 서명합니다.','메모':'자유롭게 글을 적습니다.','사진':'사진을 찍습니다.'};
+function el(i){return document.getElementById(i)}
+function list(s){return String(s||'').split(/[,\\n\\/·]/).map(function(x){return x.trim()}).filter(Boolean)}
+function show(id,on){el(id).classList.toggle('hide',!on)}
+function render(){var t=el('type').value;el('typeHint').textContent=HINT[t]||'입력 방식을 고르세요.';
+ show('valsBox',['선택','여러 개 선택','점수'].indexOf(t)>=0);show('unitBox',['숫자','누적 숫자'].indexOf(t)>=0);
+ show('rangeBox',['숫자','누적 숫자','점수'].indexOf(t)>=0);show('okBox',t==='선택');show('dueBox',t==='날짜');show('qrBox',t==='QR');
+ el('rangeLabel').textContent=t==='누적 숫자'?'정상 사용량 범위 (지난 값과의 차이)':t==='점수'?'정상 점수 범위':'정상 범위';
+ el('valsLabel').textContent=t==='점수'?'점수 (쉼표로)':'선택값 (쉼표로 구분)';
+ if(t==='점수'&&!el('vals').value.trim())el('vals').value='1, 2, 3, 4, 5';
+ if(t==='선택')okList();}
+function okList(){var vals=list(el('vals').value),ok=cur&&cur._ok?cur._ok:[];var box=el('okList');box.innerHTML='';
+ vals.forEach(function(v,i){var lb=document.createElement('label');var c=document.createElement('input');c.type='checkbox';c.value=v;
+ c.checked=ok.length?ok.indexOf(v)>=0:i===0;lb.appendChild(c);lb.appendChild(document.createTextNode(' '+v));box.appendChild(lb)});}
+function fill(d){if(d.error){el('form').classList.add('hide');msg(d.error,true);return}el('form').classList.remove('hide');cur=d;
+ el('title').textContent=(d.no?d.no+' ':'')+(d.label||'(새 항목)');el('where').textContent=d.tab+' · '+d.row+'행';
+ var s=el('type');if(!s.options.length){d.types.forEach(function(t){var o=document.createElement('option');o.value=t;o.textContent=t;s.appendChild(o)})}
+ el('no').value=d.no;el('label').value=d.label;el('unit').value=d.unit;s.value=d.type||'숫자';el('vals').value=d.vals;
+ var crit=d.crit||'';var m=crit.replace(/사용량/,'').match(/^\\s*(-?[\\d.]+)\\s*[~∼〜]\\s*(-?[\\d.]+)/);
+ el('min').value=m?m[1]:((crit.match(/(-?[\\d.]+)\\s*(이상|초과)/)||[])[1]||'');el('max').value=m?m[2]:((crit.match(/(-?[\\d.]+)\\s*(이하|미만)/)||[])[1]||'');
+ el('due').value=(crit.match(/(\\d+)\\s*일/)||[])[1]||(/기한|지나/.test(crit)?'0':'');el('qr').value=s.value==='QR'?(crit||d.vals):'';
+ cur._ok=s.value==='선택'?list(crit):[];el('req').checked=!!d.req;el('photo').checked=!!d.photo;show('reqL',d.hasReq);show('photoL',d.hasPhoto);render()}
+function collect(){var t=el('type').value,crit='',vals=el('vals').value;
+ if(t==='숫자'||t==='점수'){crit=range()}else if(t==='누적 숫자'){var r=range();crit=r?'사용량 '+r:''}
+ else if(t==='선택'){crit=[].map.call(el('okList').querySelectorAll('input:checked'),function(c){return c.value}).join(', ')}
+ else if(t==='날짜'){var dd=el('due').value.trim();crit=dd===''?'':dd==='0'?'기한 지나면 경고':dd+'일 전 경고'}
+ else if(t==='QR'){crit=el('qr').value.trim();vals=crit}
+ if(['선택','여러 개 선택','점수','QR'].indexOf(t)<0)vals='';
+ return{tab:cur.tab,row:cur.row,no:el('no').value.trim(),label:el('label').value.trim(),unit:['숫자','누적 숫자'].indexOf(t)>=0?el('unit').value.trim():'',type:t,vals:vals,crit:crit,req:el('req').checked,photo:el('photo').checked}}
+function range(){var a=el('min').value.trim(),b=el('max').value.trim();return a&&b?a+'~'+b:a?a+' 이상':b?b+' 이하':''}
+function msg(t,err){var m=el('msg');m.textContent=t;m.className='msg '+(err?'err':'ok')}
+function save(ins){var o=collect();o.insert=ins;if(ins){o.label=o.label;}
+ if(ins){o={tab:cur.tab,row:cur.row,insert:true,no:String((Number(cur.no)||0)+1),label:'새 항목',unit:'',type:'숫자',vals:'',crit:'',req:false,photo:false}}
+ msg('저장 중…');google.script.run.withSuccessHandler(function(d){fill(d);msg(ins?'새 줄을 만들었습니다. 이름과 입력 방식을 정하고 저장하세요.':'저장했습니다. 앱에서 동기화한 뒤 ⚙ 설정 «변경 확인»에서 승인하세요.')}).withFailureHandler(function(e){msg(e.message||e,true)}).panelSave(o)}
+function move(d){google.script.run.withSuccessHandler(function(x){fill(x);msg('')}).withFailureHandler(function(e){msg(e.message||e,true)}).panelMove(cur.row,d)}
+el('type').addEventListener('change',render);el('vals').addEventListener('input',function(){if(el('type').value==='선택'){cur._ok=[].map.call(el('okList').querySelectorAll('input:checked'),function(c){return c.value});okList()}});
+google.script.run.withSuccessHandler(fill).withFailureHandler(function(e){msg(e.message||e,true)}).panelLoad(0);
+</script></body></html>`;
+
 /* ───────────── 시트 메뉴 · 자동 실행 · 월간 보고서 ───────────── */
 
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('DayByCheck')
+    .addItem('항목 설정 (선택한 줄)…', 'menuItemPanel')
+    .addItem('입력방식 칸 만들기 (처음 한 번)', 'menuSetupColumns')
+    .addSeparator()
     .addItem('이번 달 보고서 만들기', 'menuThisMonth')
     .addItem('지난달 보고서 만들기', 'menuLastMonth')
     .addSeparator()
@@ -1853,6 +2151,14 @@ function dc_kind(label, criteria, values, unitCol) {
     k.type = 'number'; k.cum = true;
     var cr = dc_range(c.replace(/누적|사용량|[,·]/g, ' ').trim());
     if (cr) { k.min = cr.min; k.max = cr.max; }
+    return k;
+  }
+  var nm = c.match(/^(.+?)\s*[;；]\s*정상\s*[:：]\s*(.+)$/);
+  if (nm) {
+    var o2 = nm[1].split('/').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+    var ok2 = dc_list(nm[2]);
+    k.type = 'choice'; k.opts = o2;
+    k.bad = o2.filter(function (o) { return ok2.indexOf(o) < 0 && !dc_isNA(o); });
     return k;
   }
   if (c && c.indexOf('/') >= 0 && !dc_range(c)) {
