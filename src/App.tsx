@@ -1,3 +1,6 @@
+import { getConfig, useSyncState } from './sheet/sync';
+import { countChanges } from './sheet/changes';
+import { useIntegrity } from './sheet/integrity';
 import { useEffect, useState } from 'react';
 import Home from './pages/Home';
 import Inspect from './pages/Inspect';
@@ -48,12 +51,16 @@ const TABS = [
   { key: '', label: '오늘', icon: '✓' },
   { key: 'records', label: '기록', icon: '☰' },
   { key: 'report', label: '보고서', icon: '▤' },
-  { key: 'checklists', label: '점검표', icon: '✎' },
+  { key: 'checklists', label: '설정', icon: '⚙' },
 ];
 
 export default function App() {
   const [page = '', a, b] = useRoute();
   const online = useOnline();
+  const sync = useSyncState();
+  const integrity = useIntegrity();
+  // 설정 탭에서 확인할 것 (시트 항목 변경 승인, 시트에서 직접 바뀐 기록)
+  const alerts = getConfig() ? countChanges(sync.changes) + integrity.findings.length : 0;
 
   let view;
   switch (page) {
@@ -89,7 +96,7 @@ export default function App() {
         <nav className="tabbar no-print">
           {TABS.map((t) => (
             <a key={t.key} href={'#/' + t.key} className={page === t.key ? 'on' : ''}>
-              <span className="ico">{t.icon}</span>
+              <span className="ico">{t.icon}{t.key === 'checklists' && alerts > 0 && <span className="dot" aria-label="확인할 것 있음" />}</span>
               {t.label}
             </a>
           ))}

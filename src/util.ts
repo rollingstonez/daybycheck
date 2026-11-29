@@ -50,6 +50,19 @@ export function isEmpty(item: CheckItem, v: ItemValue | undefined) {
   return false;
 }
 
+/** 항목 번호: 시트의 «번호» 칸 값, 없으면 목록 안 순서 (01, 02 …) */
+export function itemNo(item: CheckItem, list: CheckItem[]): string {
+  if (item.no) return item.no;
+  const i = list.findIndex((x) => x.id === item.id);
+  return i < 0 ? '' : String(i + 1).padStart(2, '0');
+}
+
+/** «01 밸브» 처럼 번호를 붙인 항목 이름 */
+export function numbered(item: CheckItem, list: CheckItem[]): string {
+  const n = itemNo(item, list);
+  return n ? `${n} ${item.label}` : item.label;
+}
+
 export function criteriaText(item: CheckItem): string {
   if (item.type === 'yesno') return `정상: ${(item.okAnswer ?? 'yes') === 'yes' ? '예' : '아니오'}`;
   if (item.type === 'number') {

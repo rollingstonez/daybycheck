@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { go } from '../App';
-import { downloadCsv, formatValue, prettyDate, thisMonth } from '../util';
+import { downloadCsv, formatValue, prettyDate, thisMonth, numbered } from '../util';
 import type { CheckItem, InspectionRecord } from '../types';
 import { ensureRange, useSyncState } from '../sheet/sync';
 
@@ -86,7 +86,7 @@ export function exportRecordsCsv(recs: InspectionRecord[], filename: string) {
       }
     }
   }
-  const header = ['날짜', '점검표', '점검자', '이상 건수', '이상 항목', '정정 내역', ...cols.map((c) => (c.unit ? `${c.label}(${c.unit})` : c.label))];
+  const header = ['날짜', '점검표', '점검자', '이상 건수', '이상 항목', '정정 내역', ...cols.map((c) => { const n = numbered(c, cols); return c.unit ? `${n}(${c.unit})` : n; })];
   const rows = [...recs]
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((r) => {

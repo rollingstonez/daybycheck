@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { go } from '../App';
-import { criteriaText, formatValue, prettyDate } from '../util';
+import { criteriaText, formatValue, prettyDate, numbered } from '../util';
 import PhotoThumb from '../components/PhotoThumb';
 
 export default function RecordDetail({ id }: { id: string }) {
@@ -29,7 +29,7 @@ export default function RecordDetail({ id }: { id: string }) {
           return (
             <div key={item.id} className={'kv wrapk ' + (bad ? 'is-bad' : '')}>
               <div className="grow">
-                <div>{item.label}</div>
+                <div>{numbered(item, r.itemsSnapshot)}</div>
                 {criteriaText(item) && <div className="muted small">{criteriaText(item)}</div>}
               </div>
               <div className="v">

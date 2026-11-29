@@ -29,6 +29,8 @@ export interface CheckItem {
   badOptions?: string[];
   /** 사진 버튼 표시 */
   photo?: boolean;
+  /** 일련번호 (시트의 «번호» 칸, 예: 01). 앱 전용 점검표는 비어 있고 화면에서는 순서대로 01, 02 … */
+  no?: string;
   /** 구글 시트 A열의 원래 글자 (시트에 쓸 때 행을 찾는 열쇠) */
   sheetLabel?: string;
   /** 구글 시트 B열 기준 원문 */

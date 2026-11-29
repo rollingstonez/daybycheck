@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { CheckItem, InspectionRecord } from '../types';
-import { criteriaText, fmtNum, formatValue, toDateStr, today } from '../util';
+import { criteriaText, fmtNum, formatValue, toDateStr, today, itemNo, numbered } from '../util';
 import { exportRecordsCsv } from './Records';
 import { byOrder } from './Home';
 import { ensureRange, getConfig, makeSheetReport, useSyncState } from '../sheet/sync';
@@ -139,7 +139,7 @@ function ReportBody({ mode, title, name, currentItems, recs, days, start }: Body
     summary.push(`${elapsed}일 중 ${checkedDays.size}일 점검했습니다 (점검률 ${elapsed ? Math.round((checkedDays.size / elapsed) * 100) : 0}%).`);
     summary.push(
       abnormalEvents.length
-        ? `기준을 벗어난 경우가 ${abnormalEvents.length}건 있었습니다. 가장 잦은 항목: ${topBad.map(([id, n]) => `${items.find((i) => i.id === id)?.label} ${n}회`).join(', ')}.`
+        ? `기준을 벗어난 경우가 ${abnormalEvents.length}건 있었습니다. 가장 잦은 항목: ${topBad.map(([id, n]) => `${(() => { const it = items.find((i) => i.id === id); return it ? numbered(it, items) : ''; })()} ${n}회`).join(', ')}.`
         : '기준을 벗어난 항목은 없었습니다.',
     );
     for (const it of items.filter((i) => i.type === 'number')) {
@@ -150,7 +150,7 @@ function ReportBody({ mode, title, name, currentItems, recs, days, start }: Body
         const b = avg(nums.slice(half));
         const ch = a !== 0 ? ((b - a) / Math.abs(a)) * 100 : 0;
         if (Math.abs(ch) >= 10)
-          summary.push(`${it.label}: 기간 후반 평균이 전반보다 ${Math.abs(Math.round(ch))}% ${ch > 0 ? '높습니다' : '낮습니다'}.`);
+          summary.push(`${numbered(it, items)}: 기간 후반 평균이 전반보다 ${Math.abs(Math.round(ch))}% ${ch > 0 ? '높습니다' : '낮습니다'}.`);
       }
     }
   }
@@ -192,7 +192,7 @@ function ReportBody({ mode, title, name, currentItems, recs, days, start }: Body
       {recs.length > 0 && (
         <div className="card">
           <h3>항목별 정리</h3>
-          {items.map((it) => <ItemSummary key={it.id} item={it} recs={recs} days={days} bad={abnormalByItem.get(it.id) ?? 0} />)}
+          {items.map((it) => <ItemSummary key={it.id} item={it} no={itemNo(it, items)} recs={recs} days={days} bad={abnormalByItem.get(it.id) ?? 0} />)}
         </div>
       )}
 
@@ -205,7 +205,7 @@ function ReportBody({ mode, title, name, currentItems, recs, days, start }: Body
               {abnormalEvents.map((e, i) => (
                 <tr key={i}>
                   <td>{Number(e.rec.date.slice(5, 7))}/{Number(e.rec.date.slice(8))}</td>
-                  <td>{e.item.label}</td>
+                  <td>{numbered(e.item, items)}</td>
                   <td className="bad-text">{formatValue(e.item, e.rec.values[e.item.id])}</td>
                   <td>{e.rec.inspector}</td>
                 </tr>
@@ -277,7 +277,7 @@ function Stat({ label, value, bad }: { label: string; value: string; bad?: boole
   );
 }
 
-function ItemSummary({ item, recs, days, bad }: { item: CheckItem; recs: InspectionRecord[]; days: string[]; bad: number }) {
+function ItemSummary({ item, no, recs, days, bad }: { item: CheckItem; no: string; recs: InspectionRecord[]; days: string[]; bad: number }) {
   const [open, setOpen] = useState(false);
   const vals = recs.map((r) => r.values[item.id]).filter((v) => v !== undefined && v !== null && v !== '');
   const photoCount = recs.reduce((s, r) => s + (r.photos?.[item.id]?.length || r.photoLinks?.[item.id]?.length || 0), 0);
@@ -325,7 +325,7 @@ function ItemSummary({ item, recs, days, bad }: { item: CheckItem; recs: Inspect
   return (
     <div className="isum">
       <div className="ihead">
-        <b>{item.label}</b>
+        <b>{no ? `${no} ` : ''}{item.label}</b>
         {item.unit && <span className="muted"> ({item.unit})</span>}
         {criteriaText(item) && <span className="muted small"> · {criteriaText(item)}</span>}
         {bad > 0 && <span className="badge bad sm">이상 {bad}</span>}

@@ -6,6 +6,8 @@ import { TEMPLATES } from '../templates';
 import { uid } from '../util';
 import { connect, disconnect, getConfig, syncNow, useSyncState } from '../sheet/sync';
 import { byOrder } from './Home';
+import { countChanges } from '../sheet/changes';
+import { useIntegrity } from '../sheet/integrity';
 
 export default function Checklists() {
   const lists = useLiveQuery(() => db.checklists.toArray().then((l) => l.sort(byOrder)), []);
@@ -26,42 +28,91 @@ export default function Checklists() {
     go('checklists', id);
   }
 
+  const cfg = getConfig();
+  const sync = useSyncState();
+  const integrity = useIntegrity();
+  const sheetLists = (lists ?? []).filter((c) => c.sheetTab);
+  const appLists = (lists ?? []).filter((c) => !c.sheetTab);
+  const [showApp, setShowApp] = useState(!cfg);
+
+  const card = (c: (typeof sheetLists)[number]) => (
+    <button key={c.id} className="card list-card" onClick={() => go('checklists', c.id)}>
+      <div className="grow">
+        <div className="title">{c.name}</div>
+        <div className="muted">
+          {c.monthly ? `📄 월별 탭 ${c.tabs?.length ?? 0}개 · ` : c.sheetTab ? '📄 구글 시트 탭 · ' : '📱 앱 전용 · '}항목 {c.items.length}개
+        </div>
+      </div>
+      <span className="muted">{c.sheetTab ? '보기 ›' : '편집 ›'}</span>
+    </button>
+  );
+
   return (
     <div className="page">
       <header className="top">
-        <h1>점검표</h1>
+        <h1>설정</h1>
       </header>
 
+      <h3 className="sec">구글 시트</h3>
       <SheetConnect />
 
-      {lists?.map((c) => (
-        <button key={c.id} className="card list-card" onClick={() => go('checklists', c.id)}>
+      {cfg && countChanges(sync.changes) > 0 && (
+        <button className="card list-card alert" onClick={() => go('changes')}>
           <div className="grow">
-            <div className="title">{c.name}</div>
-            <div className="muted">
-              {c.monthly ? `📄 월별 탭 ${c.tabs?.length ?? 0}개 · ` : c.sheetTab ? '📄 구글 시트 탭 · ' : '이 기기에서 만든 점검표 · '}항목 {c.items.length}개
-            </div>
+            <div className="title">⚠ 시트의 점검항목이 바뀌었습니다</div>
+            <div className="muted small">변경 {countChanges(sync.changes)}건 · 확인하고 승인하면 입력 화면에 반영됩니다</div>
           </div>
-          <span className="muted">{c.sheetTab ? '보기 ›' : '편집 ›'}</span>
+          <span className="badge todo">확인 ›</span>
         </button>
-      ))}
+      )}
+      {cfg && integrity.findings.length > 0 && (
+        <button className="card list-card alert" onClick={() => go('integrity')}>
+          <div className="grow">
+            <div className="title">⚠ 시트에서 직접 바뀐 기록이 있습니다</div>
+            <div className="muted small">{integrity.findings.length}건 · 장부와 다릅니다. 확인하고 되돌리거나 인정하세요</div>
+          </div>
+          <span className="badge todo">확인 ›</span>
+        </button>
+      )}
 
-      {!picking ? (
-        <button className="btn" onClick={() => setPicking(true)}>+ 시트 없이 앱에서 점검표 만들기</button>
-      ) : (
-        <div className="card">
-          <h3>어떤 서식으로 시작할까요?</h3>
-          {TEMPLATES.map((t, i) => (
-            <button key={t.name} className="card list-card inner" onClick={() => create(i)}>
-              <div className="grow">
-                <div className="title">{t.name}</div>
-                <div className="muted small">{t.description}{t.items.length ? ` · 항목 ${t.items.length}개` : ''}</div>
-              </div>
-              ›
-            </button>
-          ))}
-          <button className="link" onClick={() => setPicking(false)}>취소</button>
-        </div>
+      {cfg && (
+        <>
+          <h3 className="sec">시트의 점검표</h3>
+          {sheetLists.length ? sheetLists.map(card) : <div className="card empty muted small">시트에서 읽은 점검표가 아직 없습니다.</div>}
+        </>
+      )}
+
+      <h3 className="sec">
+        {cfg ? (
+          <button className="link" onClick={() => setShowApp(!showApp)}>
+            {showApp ? '▾' : '▸'} 시트 없이 앱에서만 쓰는 점검표{appLists.length ? ` (${appLists.length})` : ''}
+          </button>
+        ) : (
+          '점검표'
+        )}
+      </h3>
+      {showApp && (
+        <>
+          {cfg && <div className="muted small">여기 점검표는 이 기기에만 저장되고 구글 시트로 보내지지 않습니다.</div>}
+          {appLists.map(card)}
+          {!picking ? (
+            <button className="btn" onClick={() => setPicking(true)}>+ 앱에서 점검표 만들기</button>
+          ) : (
+            <div className="card">
+              <h3>어떤 서식으로 시작할까요?</h3>
+              {TEMPLATES.map((t, i) => (
+                <button key={t.name} className="card list-card inner" onClick={() => create(i)}>
+                  <div className="grow">
+                    <div className="title">{t.name}</div>
+                    <div className="muted small">{t.description}{t.items.length ? ` · 항목 ${t.items.length}개` : ''}</div>
+                  </div>
+                  ›
+                </button>
+              ))}
+              <button className="link" onClick={() => setPicking(false)}>취소</button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

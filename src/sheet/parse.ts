@@ -12,6 +12,8 @@ export interface SheetItem {
   memos?: Record<string, string>;
   /** «단위» 칸 (새 양식). 없으면 점검사항 글자의 괄호에서 읽는다: "오일 (ml)" */
   unit?: string;
+  /** «번호» 칸 (예: 01) */
+  no?: string;
 }
 
 /** 사진·메모를 모으는 행 이름. 시트에 없으면 첫 «이상 발견» 저장 때 자동으로 생긴다 */
@@ -89,6 +91,7 @@ export function toCheckItem(tab: string, si: SheetItem): CheckItem {
     type: 'memo',
     required: /필수/.test(crit),
     photo,
+    no: si.no || undefined,
     sheetLabel: si.label,
     sheetCriteria: rawCrit,
   };

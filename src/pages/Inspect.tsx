@@ -3,9 +3,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { go } from '../App';
 import type { CheckItem, Correction, InspectionRecord, ItemValue } from '../types';
-import { compressImage, criteriaText, formatValue, hhmm, isAbnormal, stampNow, today, uid } from '../util';
+import { compressImage, criteriaText, formatValue, hhmm, isAbnormal, itemNo, numbered, stampNow, today, uid } from '../util';
 import PhotoThumb from '../components/PhotoThumb';
-import { sheetRecordId, syncNow, useSyncState } from '../sheet/sync';
+import { getConfig, sheetRecordId, syncNow, useSyncState } from '../sheet/sync';
 import { correctRecord } from '../correct';
 import { itemsForDate } from '../sheet/series';
 import { REMARK_LABEL, sheetItemId } from '../sheet/parse';
@@ -219,6 +219,12 @@ export default function Inspect({ checklistId, recordId }: Props) {
         <span className="muted small">{filled}/{items.length}</span>
       </header>
 
+      {!checklist.sheetTab && getConfig() && (
+        <div className="card notice small">
+          📱 <b>앱 전용 점검표</b>입니다. 여기 입력한 내용은 이 기기에만 남고 <b>구글 시트로 보내지지 않습니다.</b> 시트에 기록하려면 📄 표시가 있는 점검표에 입력하세요.
+        </div>
+      )}
+
       {existing && (
         <div className="card notice small">
           🔒 저장된 값은 잠겨 있습니다. 고치려면 <b>정정</b>을 누르세요 (사유를 남기고, 원본 값은 기록으로 남습니다). 비어 있는 항목은 이어서 입력할 수 있습니다.
@@ -249,7 +255,8 @@ export default function Inspect({ checklistId, recordId }: Props) {
             onNote={(t) => setNotes((p) => ({ ...p, [item.id]: t }))}
             missing={missing.includes(item.id)}
             recordId={tempId}
-            stamp={[checklist.name, item.label + (item.unit ? ` (${item.unit})` : '')]}
+            no={itemNo(item, items)}
+            stamp={[checklist.name, numbered(item, items) + (item.unit ? ` (${item.unit})` : '')]}
             locked={isLocked(item)}
             lockedPhotos={lockedPhotos}
             onCorrect={() => setCorrecting(item)}
@@ -293,7 +300,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
 
       <div className="savebar">
         {abnormalNow.length > 0 && (
-          <div className="warn">⚠ 기준 벗어남 {abnormalNow.length}건: {abnormalNow.map((i) => i.label).join(', ')}</div>
+          <div className="warn">⚠ 기준 벗어남 {abnormalNow.length}건: {abnormalNow.map((i) => numbered(i, items)).join(', ')}</div>
         )}
         {missing.length > 0 && <div className="warn">필수 항목 {missing.length}개가 비어 있습니다</div>}
         <button className="btn primary big" disabled={saving} onClick={review}>
@@ -313,7 +320,7 @@ export default function Inspect({ checklistId, recordId }: Props) {
                 const bad = isAbnormal(i, values[i.id]);
                 return (
                   <li key={i.id} className={bad ? 'bad' : ''}>
-                    <span>{i.label}</span>
+                    <span>{numbered(i, items)}</span>
                     <b>{formatValue(i, values[i.id])}{bad && ' ⚠'}</b>
                   </li>
                 );
@@ -371,10 +378,12 @@ interface RowProps {
   links: string[];
   note: string;
   onNote: (t: string) => void;
+  /** 일련번호 (시트의 번호와 같음) */
+  no: string;
 }
 
 /** 시트의 한 행 = 화면의 한 줄:  [유량]  (ml)  [ 150 ]  📷   (저장된 값은 🔒 + 정정) */
-function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, stamp, locked, lockedPhotos, onCorrect, corrections, links, note, onNote }: RowProps) {
+function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, stamp, locked, lockedPhotos, onCorrect, corrections, links, note, onNote, no }: RowProps) {
   const bad = isAbnormal(item, value);
   const crit = criteriaText(item);
   // 특이사항: 항목마다 한 줄. 평소엔 «+ 특이사항» 글자만, 사진을 찍었거나 기준을 벗어나면 바로 칸이 열린다
@@ -397,6 +406,7 @@ function ItemRow({ item, value, onChange, photos, onPhotos, missing, recordId, s
     <div id={'item-' + item.id} className={'ri ' + (bad ? 'is-bad ' : '') + (missing ? 'is-missing ' : '') + (wide ? 'wide' : '')}>
       <div className="ri-main">
         <div className="ri-label">
+          {no && <span className="ri-no">{no}</span>}
           {item.label}
           {item.required && <span className="req">*</span>}
           {crit && <div className="ri-crit">{crit}</div>}

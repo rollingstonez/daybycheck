@@ -303,6 +303,8 @@ function submit_(b) {
       grid.splice(at, 0, []);
     }
 
+    var noOf = {}; // 항목 → 번호 (사진 폴더·사진 기록에 번호를 붙여 번호만으로도 찾을 수 있게)
+    rs.data.items.forEach(function (it) { if (it.no) noOf[it.label] = it.no; });
     var missing = [];
     var uploaded = [];
     var locked = [];   // 이미 다른 값이 기록되어 있어 건너뛴 항목
@@ -352,7 +354,8 @@ function submit_(b) {
 
       var photoCount = Number(old(r, blk.ph)) || 0;
       if (en.photos && en.photos.length) {
-        var res = savePhotos_(b.tab, b.date, en.label, en.photos);
+        var numbered = (noOf[dc_str(en.label)] ? noOf[dc_str(en.label)] + ' ' : '') + dc_str(en.label);
+        var res = savePhotos_(b.tab, b.date, numbered, en.photos);
         uploaded = uploaded.concat(res.saved);
         cell.setBackground(PHOTO_COLOR); // 사진이 있는 칸은 연한 주황 (값은 그대로)
         if (blk.ph >= 0) {
@@ -367,7 +370,7 @@ function submit_(b) {
           cell.setNote(n0 ? n0 + '\n\n' + add : add);
         }
         en.photos.forEach(function (p, i) {
-          photoRows.push({ date: b.date, time: b.time || '', tab: b.tab, label: en.label, value: val, note: en.note || '', inspector: b.inspector || '', url: res.saved[i].url, thumb: p.thumb });
+          photoRows.push({ date: b.date, time: b.time || '', tab: b.tab, label: numbered, value: val, note: en.note || '', inspector: b.inspector || '', url: res.saved[i].url, thumb: p.thumb });
         });
       }
       // 접어 둔 칸을 펼치지 않아도 보이게 입력값 칸 메모에 특이사항·사진 장수를 적는다
@@ -633,6 +636,13 @@ function dc_str(v) { return String(v === null || v === undefined ? '' : v).trim(
 function dc_h(v) { return dc_str(v).replace(/\s+/g, ''); }
 
 /** 필수값·사진 칸의 «예» 표시 (Y, O, 예, 필수, ✓ …) */
+/** 번호 칸 → «01» 같은 글자 (숫자면 두 자리로 맞춤, 글자면 그대로. 예: 1 → 01, A-3 → A-3) */
+function dc_no(v) {
+  if (typeof v === 'number' && isFinite(v)) return Math.floor(v) === v && v >= 0 && v < 10 ? '0' + v : String(v);
+  var t = dc_str(v);
+  return /^\d$/.test(t) ? '0' + t : t;
+}
+
 function dc_flag(v) { return /^(y|yes|o|예|필수|true|v|✓|✔|●)$/i.test(dc_str(v)); }
 
 /** 새 날짜에 만드는 칸 (두 줄 제목 시트에 날짜 칸이 하나도 없을 때) */
@@ -794,6 +804,7 @@ function dc_read(grid, notes, fmt, year, links) {
     else {
       var it = { row: r + 1, label: label, criteria: dc_criteria(L, row), values: vals, photos: photos, memos: memos };
       if (L.cols.unit >= 0) it.unit = dc_str(row[L.cols.unit]);
+      if (L.cols.no >= 0 && dc_no(row[L.cols.no])) it.no = dc_no(row[L.cols.no]);
       items.push(it);
     }
   }
@@ -1362,7 +1373,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
   var dates = data.dates.filter(function (d) { return d.slice(0, 7) === month; }).sort();
   var items = data.items.map(function (it) {
     var vals = dates.map(function (d) { return it.values[d]; });
-    return { it: it, k: dc_kind(it.label, it.criteria, vals, it.unit) };
+    return { it: it, k: dc_kind(it.label, it.criteria, vals, it.unit), name: (it.no ? it.no + ' ' : '') + it.label };
   });
 
   var rows = [], meta = { title: 0, sub: 1, sections: [], headers: [], bad: [], photo: [], links: [], daily: { header: 0, first: 0, count: 0, cols: [] } };
@@ -1396,7 +1407,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
     });
   });
   var badCount = {};
-  events.forEach(function (e) { if (e.bad) badCount[e.x.it.label] = (badCount[e.x.it.label] || 0) + 1; });
+  events.forEach(function (e) { if (e.bad) badCount[e.x.name] = (badCount[e.x.name] || 0) + 1; });
   var badTotal = events.filter(function (e) { return e.bad; }).length;
   var photoTotal = events.reduce(function (s, e) { return s + e.photos.length; }, 0);
 
@@ -1420,7 +1431,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
     var a = nums.slice(0, h).reduce(function (s, n) { return s + n; }, 0) / h;
     var b = nums.slice(h).reduce(function (s, n) { return s + n; }, 0) / (nums.length - h);
     var ch = a !== 0 ? ((b - a) / Math.abs(a)) * 100 : 0;
-    if (Math.abs(ch) >= 10) push(['• ' + x.it.label + ': 달 후반 평균이 전반보다 ' + Math.abs(Math.round(ch)) + '% ' + (ch > 0 ? '높습니다' : '낮습니다')]);
+    if (Math.abs(ch) >= 10) push(['• ' + x.name + ': 달 후반 평균이 전반보다 ' + Math.abs(Math.round(ch)) + '% ' + (ch > 0 ? '높습니다' : '낮습니다')]);
   });
   var who = [];
   dates.forEach(function (d) { var w = data.inspector[d]; if (w && who.indexOf(String(w)) < 0) who.push(String(w)); });
@@ -1432,7 +1443,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
   items.forEach(function (x) {
     var vals = dates.map(function (d) { return x.it.values[d]; }).filter(function (v) { return v !== '' && v !== undefined && v !== null; });
     var badDates = dates.filter(function (d) { return dc_isBad(x.k, x.it.values[d]); });
-    var row = [x.it.label, x.k.unit, x.k.crit, vals.length, '', '', '', '', '', badDates.length || '', badDates.map(dc_dayText).join(', ')];
+    var row = [x.name, x.k.unit, x.k.crit, vals.length, '', '', '', '', '', badDates.length || '', badDates.map(dc_dayText).join(', ')];
     if (x.k.type === 'number') {
       var nums = vals.map(dc_num).filter(function (n) { return n !== null; });
       if (nums.length) {
@@ -1457,7 +1468,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
     events.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.x.it.row - b.x.it.row; });
     events.forEach(function (e) {
       var kind = e.bad && e.photos.length ? '기준 벗어남 · 사진' : e.bad ? '기준 벗어남' : '사진';
-      var r = push([dc_dayText(e.date), e.x.it.label, e.value, e.x.k.crit, kind, String(data.inspector[e.date] || ''), e.memo, '']);
+      var r = push([dc_dayText(e.date), e.x.name, e.value, e.x.k.crit, kind, String(data.inspector[e.date] || ''), e.memo, '']);
       if (e.bad) { meta.bad.push([r, 2]); meta.bad.push([r, 4]); }
       if (e.photos.length) {
         meta.photo.push([r, 7]);
@@ -1470,7 +1481,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
   // 그래프 자료: 날짜별 숫자 값
   var numeric = items.filter(function (x) { return x.k.type === 'number'; });
   meta.sections.push(push(['날짜별 값 (그래프 자료)']));
-  var hdr = ['날짜'].concat(numeric.map(function (x) { return x.it.label; })).concat(['점검자']);
+  var hdr = ['날짜'].concat(numeric.map(function (x) { return x.name; })).concat(['점검자']);
   meta.daily.header = push(hdr);
   meta.headers.push(meta.daily.header);
   meta.daily.first = rows.length;
@@ -1479,7 +1490,7 @@ function dc_reportGrid(tab, data, month, todayStr, nowText) {
     numeric.forEach(function (x, i) { if (dc_isBad(x.k, x.it.values[d])) meta.bad.push([r, i + 1]); });
   });
   meta.daily.count = dates.length;
-  meta.daily.cols = numeric.map(function (x, i) { return { col: i + 1, label: x.it.label, crit: x.k.crit }; });
+  meta.daily.cols = numeric.map(function (x, i) { return { col: i + 1, label: x.name, crit: x.k.crit }; });
   if (!dates.length) push(['이 달에는 기록이 없습니다.']);
 
   var width = Math.max(11, hdr.length);

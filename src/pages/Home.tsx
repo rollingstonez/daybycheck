@@ -3,8 +3,6 @@ import { db } from '../db';
 import { go } from '../App';
 import { prettyDate, today } from '../util';
 import { getConfig, syncNow, useSyncState } from '../sheet/sync';
-import { countChanges } from '../sheet/changes';
-import { useIntegrity } from '../sheet/integrity';
 
 export default function Home() {
   const d = today();
@@ -13,10 +11,11 @@ export default function Home() {
   const sheetIds = new Set(lists?.filter((c) => c.sheetTab).map((c) => c.id));
   const unsent = useLiveQuery(() => db.records.filter((r) => !r.synced && r.checklistId.startsWith('sheet:')).count(), []);
   const sync = useSyncState();
-  const integrity = useIntegrity();
   const cfg = getConfig();
 
   if (!lists || !recs) return null;
+  // 입력 화면: 시트가 연결되면 시트 점검표만 보인다 (설정·앱 전용 점검표는 «설정» 탭)
+  const shown = cfg && sheetIds.size ? lists.filter((c) => sheetIds.has(c.id)) : lists;
 
   return (
     <div className="page">
@@ -26,64 +25,35 @@ export default function Home() {
       </header>
 
       {cfg ? (
-        <div className={'sync-bar ' + (sync.error ? 'err' : '')}>
-          <div className="grow">
-            <div>
-              📄 {cfg.name ?? '구글 시트'}
-              {unsent ? <b> · 보낼 기록 {unsent}건</b> : null}
-            </div>
-            <div className="small muted">
-              {sync.busy
-                ? '동기화 중…'
-                : sync.error
-                  ? '⚠ ' + sync.error
-                  : sync.message ?? (sync.lastSync ? `마지막 동기화 ${new Date(sync.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}` : '')}
-            </div>
-          </div>
-          <button className="btn sm" disabled={sync.busy} onClick={() => syncNow()}>
-            {sync.busy ? '…' : '⟳ 동기화'}
-          </button>
-        </div>
+        <button className={'sync-line ' + (sync.error ? 'err' : '')} disabled={sync.busy} onClick={() => syncNow()}>
+          {sync.busy
+            ? '⟳ 구글 시트에 보내는 중…'
+            : sync.error
+              ? '⚠ 구글 시트에 보내지 못했습니다 · 눌러서 다시 시도'
+              : unsent
+                ? `⏳ 보낼 기록 ${unsent}건 · 인터넷이 연결되면 자동으로 보냅니다`
+                : `✓ 구글 시트와 맞춰짐${sync.lastSync ? ' · ' + new Date(sync.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : ''} · 눌러서 동기화`}
+        </button>
       ) : (
         <button className="card list-card hint" onClick={() => go('checklists')}>
           <div className="grow">
-            <div className="title">구글 시트 연결하기</div>
-            <div className="muted small">시트에 적은 점검사항으로 입력 화면이 만들어지고, 입력하면 시트에 자동 기록됩니다</div>
+            <div className="title">먼저 구글 시트를 연결하세요</div>
+            <div className="muted small">아래 «설정» 탭에서 연결하면, 시트에 적은 점검항목이 여기에 나타납니다</div>
           </div>
           ›
         </button>
       )}
 
-      {cfg && countChanges(sync.changes) > 0 && (
-        <button className="card list-card alert" onClick={() => go('changes')}>
-          <div className="grow">
-            <div className="title">⚠ 시트의 점검항목이 바뀌었습니다</div>
-            <div className="muted small">변경 {countChanges(sync.changes)}건 · 확인하고 승인하면 화면에 반영됩니다</div>
-          </div>
-          <span className="badge todo">확인 ›</span>
-        </button>
-      )}
+      {shown.length === 0 && <div className="card empty">아직 점검표가 없습니다.</div>}
 
-      {cfg && integrity.findings.length > 0 && (
-        <button className="card list-card alert" onClick={() => go('integrity')}>
-          <div className="grow">
-            <div className="title">⚠ 시트에서 직접 바뀐 기록이 있습니다</div>
-            <div className="muted small">{integrity.findings.length}건 · 장부와 다릅니다. 확인하고 되돌리거나 인정하세요</div>
-          </div>
-          <span className="badge todo">확인 ›</span>
-        </button>
-      )}
-
-      {lists.length === 0 && <div className="card empty">아직 점검표가 없습니다.</div>}
-
-      {lists.map((c) => {
+      {shown.map((c) => {
         const rec = recs.find((r) => r.checklistId === c.id);
         return (
           <button key={c.id} className={'card list-card ' + (rec ? 'done' : '')} onClick={() => (rec ? go('inspect', c.id, rec.id) : go('inspect', c.id))}>
             <div className="grow">
               <div className="title">{c.name}</div>
               <div className="muted">
-                {sheetIds.has(c.id) ? '📄 시트 · ' : ''}항목 {c.items.length}개
+                항목 {c.items.length}개
                 {rec && ` · ${rec.inspector || '이름 없음'}${rec.time ? ' ' + rec.time : ''}`}
               </div>
             </div>
