@@ -183,6 +183,8 @@ function rangeOf(sh, r, c, nr, nc) {
     clearFormat() { each((rr, cc) => { for (const arr of [sh.bg, sh.f, sh.fc]) sh.put(arr, rr, cc, undefined); }); return proxy; },
     setFontColor(c) { each((rr, cc) => sh.put(sh.fc, rr, cc, c ?? undefined)); return proxy; },
     setNumberFormat(f) { each((rr, cc) => sh.put(sh.f, rr, cc, f)); return proxy; },
+    getBackgrounds: () => grid(sh.bg, (x) => x ?? '#ffffff'),
+    setBackgrounds(vals) { each((rr, cc, i, j) => sh.put(sh.bg, rr, cc, vals[i][j])); return proxy; },
     setBackground(b) { each((rr, cc) => sh.put(sh.bg, rr, cc, b ?? undefined)); return proxy; },
     setRichTextValue(t) { sh.put(sh.v, r, c, t.getText()); sh.put(sh.l, r, c, t.getLinkUrl()); return proxy; },
     merge() { sh.merges.push([r, c, nr, nc]); return proxy; },

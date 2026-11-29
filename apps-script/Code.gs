@@ -27,7 +27,7 @@ var CORR_HEADER = ['시각', '탭', '날짜', '항목', '이전값', '정정값'
 var PROTECT_DESC = 'DayByCheck 기록 보호';
 var PROTECT_STRICT = 'DayByCheck 기록 잠금 (주인만 수정)'; // 주인 외에는 고칠 수 없는 잠금 (주인에게는 PROTECT_DESC 경고창)
 var ACTION_LOCKED = ['날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 시각', '점검자', '발견 시각']; // _조치기록 에서 고칠 수 없는 칸
-var PROTECT_VERSION = '3'; // 잠금 방식이 바뀌면 올린다 (한 번 모든 탭에 다시 건다) // 스크립트가 거는 시트 보호의 이름 (이 이름으로 보호를 찾으므로 연결 후에는 바꾸지 마세요)
+var PROTECT_VERSION = '4'; // 잠금 방식이 바뀌면 올린다 (한 번 모든 탭에 다시 건다) // 스크립트가 거는 시트 보호의 이름 (이 이름으로 보호를 찾으므로 연결 후에는 바꾸지 마세요)
 var PHOTO_FOLDER = 'DayByCheck 사진'; // 드라이브 사진 폴더 (사진 폴더 / 탭 / 날짜 항목)
 var SPECIAL_INSPECTOR = '점검자';
 var SPECIAL_TIME = '점검시각';
@@ -37,6 +37,7 @@ var PHOTO_COLOR = '#fce8b2';   // 사진이 있는 칸 배경 (연한 주황)
 var BAD_COLOR = '#f4c7c3';     // 기준을 벗어나 조치가 필요한 칸 (빨강)
 var BAD_FONT = '#b3261e';
 var DONE_COLOR = '#d9ead3';    // 조치를 마친 칸 (연한 초록)
+var LOCKED_MAIN = '#efefef';   // 점검표 탭의 기록 칸 (연한 회색 — 앱이 채우는 칸). 빨강·초록·주황 칸은 그 색 그대로
 var LOCKED_COLOR = '#fff4c2';  // 잠긴 칸 (연한 노랑 — 입력하지 마세요). 적어야 하는 칸은 흰색
 var ACTION_TAB = '_조치기록';   // 기준 벗어남 한 건 = 한 줄 (조치 필요 → 조치 완료)
 var ACTION_HEADER = ['상태', '날짜', '점검표', '번호', '항목', '값', '기준', '특이사항', '조치 내용', '조치 후 값', '조치자', '조치 시각', '점검자', '발견 시각'];
@@ -555,7 +556,7 @@ function paintStatus_(sh, row, status) {
 function paintValue_(cell, state, hasPhoto) {
   if (state === 'bad') cell.setBackground(BAD_COLOR).setFontColor(BAD_FONT).setFontWeight('bold');
   else if (state === 'done') cell.setBackground(DONE_COLOR).setFontColor(null).setFontWeight('normal');
-  else cell.setBackground(hasPhoto ? PHOTO_COLOR : null).setFontColor(null).setFontWeight('normal');
+  else cell.setBackground(hasPhoto ? PHOTO_COLOR : LOCKED_MAIN).setFontColor(null).setFontWeight('normal');
 }
 
 /**
@@ -786,6 +787,26 @@ function ensureProtection_(sh) {
   var cols = sh.getMaxColumns() - startCol + 1;
   if (rows < 1 || cols < 1) return;
   guardRange_(sh, startRow, startCol, rows, cols, '');
+  var endCol = 0;
+  L.blocks.forEach(function (b) { if (b.end + 1 > endCol) endCol = b.end + 1; });
+  if (endCol >= startCol) shadeLocked_(sh, startRow, startCol, endCol);
+}
+
+/** 점검표 탭의 기록 칸(날짜 칸, 점검 항목 줄까지)을 연한 회색으로. 색이 있는 칸(조치 필요·완료·사진)은 건드리지 않는다 */
+function shadeLocked_(sh, startRow, startCol, endCol) {
+  var nr = sh.getLastRow() - startRow + 1, nc = endCol - startCol + 1;
+  if (nr < 1 || nc < 1) return;
+  var rng = sh.getRange(startRow, startCol, nr, nc);
+  var bgs = rng.getBackgrounds();
+  var changed = false;
+  bgs = bgs.map(function (row) {
+    return row.map(function (b) {
+      var x = String(b || '').toLowerCase();
+      if (x === '' || x === '#ffffff' || x === 'white') { changed = true; return LOCKED_MAIN; }
+      return b;
+    });
+  });
+  if (changed) rng.setBackgrounds(bgs);
 }
 
 /** 주인만 수정 가능하게 (다른 편집자·도메인 수정 권한을 뺀다) */
