@@ -1902,8 +1902,8 @@ function menuReports_(month) {
 
 function menuAutoOn() {
   menuAutoOff_(true);
-  ScriptApp.newTrigger('dailycheckAuto').timeBased().everyDays(1).atHour(6).create();
-  dailycheckAuto();
+  ScriptApp.newTrigger('daybycheckAuto').timeBased().everyDays(1).atHour(6).create();
+  daybycheckAuto();
   SpreadsheetApp.getUi().alert('켰습니다. 매일 아침 6시쯤 이번 달 보고서가 새로 갱신되고, 매월 1~3일에는 지난달 보고서도 마무리됩니다.');
 }
 
@@ -1911,13 +1911,15 @@ function menuAutoOff() { menuAutoOff_(false); }
 
 function menuAutoOff_(silent) {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'dailycheckAuto') ScriptApp.deleteTrigger(t);
+    // 이름 변경 전에 켜 둔 옛 트리거(dailycheckAuto)도 함께 지운다
+    var h = t.getHandlerFunction();
+    if (h === 'daybycheckAuto' || h === 'dailycheckAuto') ScriptApp.deleteTrigger(t);
   });
   if (!silent) SpreadsheetApp.getUi().alert('자동 갱신을 껐습니다.');
 }
 
 /** 매일 자동 실행: 이번 달 갱신 + 월초(1~3일)에는 지난달도 마무리 */
-function dailycheckAuto() {
+function daybycheckAuto() {
   reportAll_(monthOf_(0));
   var day = Number(Utilities.formatDate(new Date(), tz_(), 'd'));
   if (day <= 3) reportAll_(monthOf_(-1));
